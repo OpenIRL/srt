@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Run impairment scenarios against one or more receiver builds and summarise.
 
-    run_matrix.py VARIANTS [SCENARIOS] [--seed N] [--out NAME] [--ips A,B,C]
+    run_matrix.py VARIANTS [SCENARIOS] [--seed N] [--out NAME] [--ips A,B,C] [--parallel] [--group K/N]
 
 VARIANTS  comma-separated receiver builds (build/receiver-<name>, see build.sh)
 SCENARIOS comma-separated keys of SCENARIOS below (default: all)
 Results land in results/<out>/<scenario>/<variant>/ plus results/<out>/summary.json.
 Runs for one scenario are interleaved over the variants (base, head, base, head ...), so both see
-the same host conditions.
+the same host conditions. With --parallel (Linux) the variants of a scenario run at the same time,
+each in its own slot (ports + 100 * slot, links on 127.0.<slot>.1-8), and share the host load.
 """
 import argparse, json, os, re, signal, statistics, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 BUILD = os.path.join(ROOT, os.environ.get('BUILD_DIR', 'build'))
@@ -141,6 +143,8 @@ SETS['lat'] = [k for k in SCENARIOS if k.startswith('lat')]
 # not change plain SRT, so base and head have to come out identical here.
 SCENARIOS['plain_srt'] = dict(kbps=6000, dur=40, lat=2000, plain=True, links=[L(30, 5, 0.02, 0.01)], timeline=[])
 SETS['ci'].append('plain_srt')
+# the quick pull-request set: the reference catalogue plus the protocol floor and the plain SRT control
+SETS['smoke'] = SETS['rw'] + ['rw_floor', 'plain_srt']
 # --- loss-focused set: the scenarios that separate algorithms (the clean ones any algorithm passes) ---
 def all_links(ls, **o): return [dict(l, **o) for l in ls]
 SCENARIOS.update({
@@ -158,11 +162,11 @@ SCENARIOS.update({
 SETS['loss'] = [k for k in SCENARIOS if k.startswith('loss_')]
 SETS['full'] = [k for k in SCENARIOS if k != 'rw_soak']
 
-def local_ips():
+def local_ips(slot=0):
     """Usable srtla_send bind addresses. Linux routes all of 127.0.0.0/8 on lo, so eight
-    loopback addresses are always there; elsewhere every IPv4 of the host except link-local."""
+    loopback addresses per slot are always there; elsewhere every IPv4 of the host except link-local."""
     if sys.platform.startswith('linux'):
-        return ['127.0.0.%d' % i for i in range(1, 9)]
+        return ['127.0.%d.%d' % (slot, i) for i in range(1, 9)]
     try:
         out = subprocess.run(['ifconfig'], capture_output=True, text=True).stdout
     except FileNotFoundError:
@@ -174,13 +178,16 @@ def local_ips():
         ips.append(ip)
     return ['127.0.0.1'] + [ip for ip in ips if ip != '127.0.0.1']
 
-def run(scn, name, variant, out, seed, ips):
+def run(scn, name, variant, out, seed, ips, slot=0):
     d = os.path.join(out, name, variant); os.makedirs(d, exist_ok=True)
+    port_rcv, port_proxy, port_srt = (p + 100 * slot for p in (PORT_RCV, PORT_PROXY, PORT_SRT))
     if len(ips) < len(scn['links']):
         sys.exit('scenario %s needs %d links but only %d local IPs are usable: %s' % (name, len(scn['links']), len(ips), ips))
     ips = ips[:len(scn['links'])]
+    if scn.get('plain'):
+        ips = ['127.0.0.1']   # the plain SRT sender does not bind: its source is 127.0.0.1 in every slot
     open(os.path.join(d, 'ips.txt'), 'w').write('\n'.join(ips) + '\n')
-    cfg = dict(listen=['0.0.0.0', PORT_PROXY], upstream=['127.0.0.1', PORT_RCV], seed=seed, log=os.path.join(d, 'proxy.jsonl'),
+    cfg = dict(listen=['0.0.0.0', port_proxy], upstream=['127.0.0.1', port_rcv], seed=seed, log=os.path.join(d, 'proxy.jsonl'),
                links={ip: lc for ip, lc in zip(ips, scn['links'])},
                timeline=[dict(e, link=ips[e['link']]) for e in scn['timeline']])   # link index -> bind IP
     json.dump(cfg, open(os.path.join(d, 'proxy.json'), 'w'), indent=1)
@@ -189,7 +196,7 @@ def run(scn, name, variant, out, seed, ips):
     def start(args, err):
         p = subprocess.Popen(args, stderr=open(os.path.join(d, err), 'w'), stdout=subprocess.DEVNULL); procs.append(p); return p
     plain = scn.get('plain', False)
-    rcv = start([os.path.join(BUILD, 'receiver-' + variant), str(PORT_RCV), '--latency', str(lat), '--lossmaxttl', '50', '--kbps', str(scn['kbps']),
+    rcv = start([os.path.join(BUILD, 'receiver-' + variant), str(port_rcv), '--latency', str(lat), '--lossmaxttl', '50', '--kbps', str(scn['kbps']),
                  '--srtla', '0' if plain else '1', '--duration', str(dur + 25), '--stats', os.path.join(d, 'rcv.jsonl')]
                 + (['--debug', '1'] if os.environ.get('RECEIVER_DEBUG') == '1' else []), 'rcv.err')
     prx = start([sys.executable, os.path.join(ROOT, 'proxy.py'), os.path.join(d, 'proxy.json')], 'proxy.err')
@@ -197,9 +204,9 @@ def run(scn, name, variant, out, seed, ips):
     if plain:
         ss = None; open(os.path.join(d, 'srtla_send.err'), 'w').write('plain SRT: no srtla_send\n')
     else:
-        ss = start([os.path.join(BUILD, 'srtla_send'), str(PORT_SRT), '127.0.0.1', str(PORT_PROXY), os.path.join(d, 'ips.txt')], 'srtla_send.err')
+        ss = start([os.path.join(BUILD, 'srtla_send'), str(port_srt), '127.0.0.1', str(port_proxy), os.path.join(d, 'ips.txt')], 'srtla_send.err')
     time.sleep(1.5)
-    snd = start([os.path.join(BUILD, 'sender'), '127.0.0.1', str(PORT_PROXY if plain else PORT_SRT), '--bitrate', str(scn['kbps']), '--duration', str(dur),
+    snd = start([os.path.join(BUILD, 'sender'), '127.0.0.1', str(port_proxy if plain else port_srt), '--bitrate', str(scn['kbps']), '--duration', str(dur),
                  '--latency', str(lat), '--stats', os.path.join(d, 'snd.jsonl'), '--bstrace', os.path.join(d, 'snd.bstrace')], 'snd.err')
     try:
         snd.wait(timeout=dur + 30 + lat // 1000)
@@ -217,6 +224,17 @@ def run(scn, name, variant, out, seed, ips):
     json.dump(dict(receiver=rcv.returncode, proxy=prx.returncode, srtla_send=(ss.returncode if ss else None), sender=snd.returncode),
               open(os.path.join(d, 'exit.json'), 'w'))
     return d
+
+def est_seconds(scn):
+    """Wall time of one run of a scenario: stream, latency drain and the fixed start/stop overhead."""
+    return scn['dur'] + scn.get('lat', LAT) / 1000 + 5
+
+def split_groups(names, k, n):
+    """Scenarios of group k of n, balanced by estimated wall time (longest first onto the least loaded group)."""
+    load, groups = [0.0] * n, [[] for _ in range(n)]
+    for name in sorted(names, key=lambda x: (-est_seconds(SCENARIOS[x]), x)):
+        g = min(range(n), key=lambda i: (load[i], i)); groups[g].append(name); load[g] += est_seconds(SCENARIOS[name])
+    return [x for x in names if x in groups[k - 1]]
 
 def jl(path):
     try: return [json.loads(l) for l in open(path) if l.strip()]
@@ -288,7 +306,10 @@ if __name__ == '__main__':
     ap.add_argument('--seed', type=int, default=1, help='proxy RNG seed (loss pattern)')
     ap.add_argument('--out', default='default', help='results/<out>/')
     ap.add_argument('--ips', help='comma-separated local bind IPs for srtla_send (default: auto-detect)')
+    ap.add_argument('--parallel', action='store_true', help='run the variants of a scenario at the same time (Linux)')
     a = ap.parse_args()
+    if a.parallel and (a.ips or not sys.platform.startswith('linux')):
+        sys.exit('--parallel needs Linux and the default loopback links')
     ips = a.ips.split(',') if a.ips else local_ips()
     out = os.path.join(ROOT, 'results', a.out); os.makedirs(out, exist_ok=True)
     summary_path = os.path.join(out, 'summary.json')
@@ -299,12 +320,20 @@ if __name__ == '__main__':
         for k in (SETS[tok] if tok in SETS else [k for k in SCENARIOS if k != 'rw_soak'] if tok == 'all' else [tok]):
             if k not in names: names.append(k)
     if a.group:
-        k, n = map(int, a.group.split('/')); names = names[k - 1::n]   # deterministic split for parallel CI jobs
+        k, n = map(int, a.group.split('/')); names = split_groups(names, k, n)   # deterministic split for parallel CI jobs
+    variants = a.variants.split(',')
     for name in names:
         scn = SCENARIOS[name]
-        for v in a.variants.split(','):
-            t0 = time.time(); print('== %s / %s' % (name, v), file=sys.stderr, flush=True)
-            d = run(scn, name, v, out, a.seed, ips)
+        if a.parallel:
+            t0 = time.time(); print('== %s / %s (parallel)' % (name, ','.join(variants)), file=sys.stderr, flush=True)
+            with ThreadPoolExecutor(len(variants)) as ex:
+                dirs = list(ex.map(lambda sv: run(scn, name, sv[1], out, a.seed, local_ips(sv[0]), sv[0]), enumerate(variants)))
+        for i, v in enumerate(variants):
+            if a.parallel:
+                d = dirs[i]
+            else:
+                t0 = time.time(); print('== %s / %s' % (name, v), file=sys.stderr, flush=True)
+                d = run(scn, name, v, out, a.seed, ips)
             m = summarise(d, scn); results.setdefault(name, {})[v] = m
             print('   %.0fs  missing %d  rcvdrop %d  snddrop %d/%d  nak %d  retrans %d  belated %d  lag p99 %s  stall %d  share %s%s' % (
                 time.time() - t0, m['app_missing'], m['rcv_drop'], m['snd_drop'], m['app_drop'], m['rcv_nak'], m['snd_retrans'], m['rcv_belated'],

@@ -3,8 +3,8 @@
 
     score.py OUT[,OUT2,...] --base BASE --head HEAD [--markdown FILE] [--json FILE] [--fail-on-regression]
 
-Several results directories (runs with different --seed) are aggregated: sub-scores are averaged,
-lost packets are summed.
+Several results directories (runs with different --seed) are aggregated: per sub-score the median
+over the runs (with three seeds one outlier run does not move the verdict), lost packets are summed.
 
 Per scenario and variant, five sub-scores in 0..100 (higher is better):
   delivery   100 * exp(-lost permille / 5): what the application actually lost; 1 permille = 82, 5 = 37, 25 = 1
@@ -17,7 +17,7 @@ Total per variant = mean over scenarios. Verdict: regression if the total drops 
 scenario by more than 10, the application lost 3+ packets where the base lost none, it lost more
 than twice what the base lost (plus 5), or a receiver ran below the SRTLA minimum latency of 1000 ms.
 """
-import argparse, json, math, os, sys
+import argparse, json, math, os, statistics, sys
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
 from run_matrix import lag_percentiles
@@ -88,12 +88,12 @@ def main():
                 sc = subscores(m, out, scn, v)
                 e = agg.setdefault(v, dict(sub={}, n=0, missing=0, snddrop=0, nak=0, rexmit=0, belated=0, lat_rcv_min=10**9))
                 e['lat_rcv_min'] = min(e['lat_rcv_min'], m.get('lat_rcv_effective', 10**9) if m.get('lat_rcv_effective', -1) > 0 else 10**9)
-                for k, x in sc.items(): e['sub'][k] = e['sub'].get(k, 0.0) + x
+                for k, x in sc.items(): e['sub'].setdefault(k, []).append(x)
                 e['n'] += 1; e['missing'] += m.get('app_missing', 0); e['snddrop'] += m.get('snd_drop', 0)
                 e['nak'] += m.get('rcv_nak', 0); e['rexmit'] += m.get('snd_retrans', 0); e['belated'] += m.get('rcv_belated', 0)
         pair = {}
         for v, e in agg.items():
-            sub = {k: x / e['n'] for k, x in e['sub'].items()}
+            sub = {k: statistics.median(xs) for k, xs in e['sub'].items()}
             pair[v] = dict(sub=sub, total=total(sub), runs=e['n'], missing=e['missing'], snddrop=e['snddrop'], nak=e['nak'], rexmit=e['rexmit'], belated=e['belated'], lat_rcv_min=e['lat_rcv_min'])
         if a.base in pair and a.head in pair:
             rows.append((scn, pair[a.base], pair[a.head]))
