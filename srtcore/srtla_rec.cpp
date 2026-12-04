@@ -439,10 +439,8 @@ srt::SrtlaRec::Ingress srt::SrtlaRec::onIngress(const sockaddr_any& src, CUnit* 
     CPacket&       pkt   = unit->m_Packet;
     const uint16_t T     = peekType(pkt);
     const size_t   plen  = pkt.getLength();
-    // The channel computed the payload length as (recv_size - 16), which underflows
-    // for a datagram shorter than the 16-byte SRT header. Detect that so a tiny
-    // control packet (e.g. a 2-byte keepalive) is not mistaken for a giant one. The
-    // 16-byte header buffer is always present, so the type is still readable.
+    // A keepalive shorter than the header arrives zero-padded to 16 bytes (CChannel::recvfrom).
+    // Any other length is rejected there; the guard stays for an out-of-range length.
     const bool     valid_len = plen <= 65535;
     const size_t   total     = valid_len ? plen + 16 : 0;
 
@@ -511,7 +509,8 @@ srt::SrtlaRec::Ingress srt::SrtlaRec::onIngress(const sockaddr_any& src, CUnit* 
     }
 
     // Any other SRTLA-native control (0x9xxx / 0xAxxx) is never SRT: consume it.
-    if (T >= 0x9000)
+    // 0xFFFF is SRT's extended control (key material refresh among others).
+    if (T >= 0x9000 && T != T_SRT_EXT)
         return SRTLA_DROP;
 
     // 5. SRT traffic (data or SRT control) from a registered link.

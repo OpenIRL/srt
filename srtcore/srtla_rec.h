@@ -75,6 +75,7 @@ public:
     static const uint16_t T_SRT_HANDSHAKE = 0x8000;
     static const uint16_t T_SRT_ACK       = 0x8002;
     static const uint16_t T_SRT_NAK       = 0x8003;
+    static const uint16_t T_SRT_EXT       = 0xFFFF; // UMSG_EXT: KMREQ/KMRSP and other extended control
     static const uint16_t T_KEEPALIVE     = 0x9000;
     static const uint16_t T_SRTLA_ACK     = 0x9100;
     static const uint16_t T_REG1          = 0x9200;

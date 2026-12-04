@@ -29,6 +29,7 @@ test_utilities.cpp
 test_reuseaddr.cpp
 test_socketdata.cpp
 test_snd_rate_estimator.cpp
+test_srtla.cpp
 
 # Tests for bonding only - put here!
 
