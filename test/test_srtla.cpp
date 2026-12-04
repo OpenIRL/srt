@@ -127,6 +127,22 @@ protected:
 
 } // namespace
 
+TEST_F(TestSrtla, ShortKeepaliveIsAnswered)
+{
+    listen();
+    Link link;
+    ASSERT_TRUE(link.registerLink());
+
+    // srtla_send sends 2-byte keepalives; others pad them.
+    for (size_t len : {size_t(2), size_t(10), size_t(15), size_t(32)})
+    {
+        uint8_t ka[32] = {0x90, 0x00};
+        link.send(ka, len);
+        uint8_t in[1500];
+        EXPECT_GE(link.await(0x9000, in, sizeof in), 2) << "keepalive of " << len << " bytes";
+    }
+}
+
 // The sender announces each new key in an extended control packet (type 0xFFFF).
 TEST_F(TestSrtla, EncryptedStreamSurvivesKeyRefresh)
 {

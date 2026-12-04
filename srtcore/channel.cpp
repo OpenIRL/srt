@@ -1034,10 +1034,18 @@ srt::EReadStatus srt::CChannel::recvfrom(sockaddr_any& w_addr, CPacket& w_packet
     // Sanity check for a case when it didn't fill in even the header
     if (size_t(recv_size) < CPacket::HDR_SIZE)
     {
-        status = RST_AGAIN;
-        HLOGC(krlog.Debug,
-              log << CONID() << "POSSIBLE ATTACK: received too short packet with " << recv_size << " bytes");
-        goto Return_error;
+        // SRTLA keepalives may be shorter than the header (2 bytes from srtla_send):
+        // passed on zero-padded to a header with no payload.
+        char* const hdr = (char*)w_packet.getHeader();
+        if (!m_mcfg.bSRTLA || recv_size < 2 || hdr[0] != char(0x90) || hdr[1] != 0)
+        {
+            status = RST_AGAIN;
+            HLOGC(krlog.Debug,
+                  log << CONID() << "POSSIBLE ATTACK: received too short packet with " << recv_size << " bytes");
+            goto Return_error;
+        }
+        memset(hdr + recv_size, 0, CPacket::HDR_SIZE - size_t(recv_size));
+        recv_size = int(CPacket::HDR_SIZE);
     }
 
     // Fix for an issue with Linux Kernel found during tests at Tencent.
