@@ -86,7 +86,7 @@ size_t srt::SrtlaRec::rebuildWire(const CPacket& pkt, uint8_t* out, size_t outca
 
     const uint32_t* hdr = p.getHeader();
     for (int i = 0; i < 4; ++i)
-        store_be32(out + 4 * i, hdr[i]);
+        store_be32(out + std::ptrdiff_t{4} * i, hdr[i]);
 
     const uint8_t* pl = (const uint8_t*)p.data();
     if (p.isControl())
@@ -250,7 +250,7 @@ void srt::SrtlaRec::sendSrtlaAck(const sockaddr_any& dst, Link& l)
     store_be32(buf, uint32_t(T_SRTLA_ACK) << 16); // 0x91000000
     const int n = l.ack_count;
     for (int i = 0; i < n; ++i)
-        store_be32(buf + 4 + 4 * i, l.ack_log[i]);
+        store_be32(buf + 4 + std::ptrdiff_t{4} * i, l.ack_log[i]);
     m_pChannel->sendtoRaw(dst, (const char*)buf, 4 + 4 * (size_t)n);
     l.ack_count = 0;
 }
