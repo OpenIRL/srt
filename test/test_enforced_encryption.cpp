@@ -86,7 +86,7 @@ template<typename TResult>
 struct TestCase
 {
     bool                enforcedenc [PEER_COUNT];
-    const std::string  (&password)[PEER_COUNT];
+    std::string         password[PEER_COUNT];
     TResult             expected_result;
 };
 
