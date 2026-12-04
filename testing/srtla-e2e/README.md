@@ -69,7 +69,7 @@ socket, so the receiver sees distinct link addresses like it would with real mod
 ```sh
 ./build.sh head=HEAD main=main                  # the receiver under test and the reference, the tip of main
 ./run_matrix.py head,main rw                    # reference catalogue (Linux, 4 links, 2000 ms), ~60 s per run
-./run_matrix.py head,main ci --group 1/10       # one tenth of the pull-request set, as a CI job does
+./run_matrix.py head,main ci --group 1/20 --parallel   # one CI job's share of the full set (Linux)
 ./run_matrix.py head,main                       # every scenario except rw_soak
 ./run_matrix.py head,main lat200_6000,lat200_500 --out lat --seed 2
 ./compare.py                                    # results/default/summary.json as tables
@@ -144,13 +144,20 @@ stay for macOS-native runs. Not covered: a Moblin sender
 
 ## CI: score and pull-request comment
 
-`.github/workflows/srtla-e2e.yml` runs on pull requests that touch `srtcore/` or this
-directory (and on demand). Ten parallel Ubuntu jobs each build two receivers from this
-repository, the pull request (merge commit) and the tip of `main`, plus libsrt and `srtla_send` from
-the pinned BELABOX/srt and BELABOX/srtla commits, and run their share of the `ci` set (75 scenarios) with two seeds, base and
-head interleaved so both see the same machine. A final job merges the results, runs `score.py`,
-writes the scorecard to the job summary and posts (or updates) one comment on the pull request.
-A regression fails the check.
+`.github/workflows/srtla-e2e.yml` decides first which set runs and against which base:
+
+| trigger | set | base |
+|---|---|---|
+| pull request touching `srtcore/` or this directory | `smoke` (22 scenarios); `ci` (77) if it changes `srtla_rec.*` or `core.cpp`, or carries the label `e2e-full` | tip of `main` |
+| nightly on `main` | `ci`, skipped if `srtcore/`, this directory and the workflow are unchanged since the last successful full run | the commit of that run |
+| manual (`gh workflow run srtla-e2e.yml -f scenarios=ci`) | any set, never skipped | `base` input, else on `main` the last successful full run, else the tip of `main` |
+
+One job builds both receivers (base and head), libsrt and `srtla_send` from the pinned BELABOX/srt
+and BELABOX/srtla commits. Ten jobs (smoke) or twenty (any other set) run their share, split by estimated wall time,
+with three seeds; base and head run at the same time (`--parallel`) so both see the same machine
+load. A final job merges the results, runs `score.py` (median over the seeds), writes the
+scorecard to the job summary and, on pull requests, posts (or updates) one comment. A regression
+fails the check.
 
 `score.py` gives every scenario and variant five sub-scores from 0 to 100:
 
@@ -168,8 +175,8 @@ base lost none, or more than twice what the base lost. Runs during which the hos
 (proxy ticks more than 1.5 s apart) are excluded and listed. Locally:
 
 ```sh
-./run_matrix.py main,head ci --out s1 --seed 1 && ./run_matrix.py main,head ci --out s2 --seed 2
-./score.py s1,s2 --base main --head head
+for s in 1 2 3; do ./run_matrix.py main,head smoke --out s$s --seed $s; done   # add --parallel on Linux
+./score.py s1,s2,s3 --base main --head head
 ```
 
 Pull requests from forks get the check result and the job summary, but no comment (the token
