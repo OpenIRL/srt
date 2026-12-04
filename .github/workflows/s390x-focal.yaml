@@ -1,41 +1,34 @@
-name: QEMU to run s390x-focal
+# Big-endian check: the unit tests on s390x, emulated with QEMU on an x86 runner. Emulation is slow,
+# so pull requests run it only when library, test or build code changes.
+name: s390x
 
 on:
   push:
-    branches: [ master ]
+    branches: [ main ]
   pull_request:
-    branches: [ master ]
+    branches: [ main ]
+    paths: ['srtcore/**', 'haicrypt/**', 'common/**', 'test/**', 'CMakeLists.txt', 'scripts/**', '.github/workflows/s390x-focal.yaml']
+  workflow_dispatch:
 
 jobs:
   Tests:
-    runs-on: ubuntu-latest
+    name: s390x (big-endian)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
-    - name: Setup multiarch/qemu-user-static
+    - uses: actions/checkout@v4
+    - uses: docker/setup-qemu-action@v3
+      with:
+        platforms: s390x
+    - name: Build and test
       run: |
-        docker run --rm --privileged multiarch/qemu-user-static:register --reset
-    - name: ubuntu-core:s390x-focal
-      uses: docker://multiarch/ubuntu-core:s390x-focal
-      with:
-        args: >
-          bash -c
-          "uname -a &&
-          lscpu | grep Endian 
-          "
-    - name: Checkout
-      uses: actions/checkout@v3
-    - name: configure
-      uses: docker://multiarch/ubuntu-core:s390x-focal
-      with:
-        args: >
-          bash -c
-          "apt-get -y update &&
-          export DEBIAN_FRONTEND=noninteractive &&
-          export TZ=Etc/UTC && 
-          apt-get -y install tzdata &&
-          uname -a &&
-          lscpu | grep Endian &&
-          apt-get -y install cmake g++ libssl-dev git && 
-          mkdir _build && cd _build &&
-          cmake ../ -DENABLE_ENCRYPTION=ON -DENABLE_UNITTESTS=ON -DENABLE_BONDING=ON -DENABLE_TESTING=ON -DENABLE_EXAMPLES=ON &&
-          cmake --build ./ &&
-          ./test-srt -disable-ipv6"
+        docker run --rm --platform linux/s390x -v "$PWD:/src" -w /src ubuntu:24.04 bash -ec '
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get -qq update
+          apt-get -qq install -y --no-install-recommends cmake ninja-build g++ libssl-dev git ca-certificates >/dev/null
+          lscpu | grep Endian
+          cmake -S . -B _build -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_ENCRYPTION=ON \
+            -DENABLE_UNITTESTS=ON -DENABLE_BONDING=ON -DENABLE_APPS=OFF -DENABLE_EXAMPLES=OFF
+          cmake --build _build --target test-srt -j "$(nproc)"
+          _build/test-srt -disable-ipv6
+        '
