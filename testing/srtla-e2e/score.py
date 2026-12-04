@@ -15,7 +15,8 @@ Per scenario and variant, five sub-scores in 0..100 (higher is better):
 Weights 0.40 / 0.20 / 0.15 / 0.15 / 0.10. A run whose host stalled (> 1.5 s gap) is excluded.
 Total per variant = mean over scenarios. Verdict: regression if the total drops by more than 3, any
 scenario by more than 10, the application lost 3+ packets where the base lost none, it lost more
-than twice what the base lost (plus 5), or a receiver ran below the SRTLA minimum latency of 1000 ms.
+than twice what the base lost (plus 5), a receiver ran below the SRTLA minimum latency of 1000 ms,
+or the head stream died in every run of a scenario that the base completed.
 """
 import argparse, json, math, os, statistics, sys
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -69,13 +70,13 @@ def main():
     ap.add_argument('--title', default='SRTLA end-to-end score')
     a = ap.parse_args()
     outs = a.out.split(',')
-    rows, notes, excluded = [], [], []
+    rows, notes, excluded, died = [], [], [], []
     scns = []
     for out in outs:
         for scn in json.load(open(os.path.join(ROOT, 'results', out, 'summary.json'))):
             if scn not in scns: scns.append(scn)
     for scn in scns:
-        agg = {}
+        agg, broken = {}, {}
         for out in outs:
             res = json.load(open(os.path.join(ROOT, 'results', out, 'summary.json')))
             for v in (a.base, a.head):
@@ -84,7 +85,8 @@ def main():
                 if m.get('stall_max_ms', 0) > STALL_LIMIT_MS:
                     excluded.append('%s/%s/%s (host stall %d ms)' % (out, scn, v, m['stall_max_ms'])); continue
                 if m.get('broken') or (m.get('lat_p50_median', 0) - (m.get('lat') or m.get('lat_negotiated') or 0) > 1000) or m.get('lag_p99') is None:
-                    excluded.append('%s/%s/%s (stream died early, exit %s)' % (out, scn, v, m.get('exit', '?'))); continue
+                    excluded.append('%s/%s/%s (stream died early, exit %s)' % (out, scn, v, m.get('exit', '?')))
+                    broken[v] = broken.get(v, 0) + 1; continue
                 sc = subscores(m, out, scn, v)
                 e = agg.setdefault(v, dict(sub={}, n=0, missing=0, snddrop=0, nak=0, rexmit=0, belated=0, lat_rcv_min=10**9))
                 e['lat_rcv_min'] = min(e['lat_rcv_min'], m.get('lat_rcv_effective', 10**9) if m.get('lat_rcv_effective', -1) > 0 else 10**9)
@@ -97,13 +99,17 @@ def main():
             pair[v] = dict(sub=sub, total=total(sub), runs=e['n'], missing=e['missing'], snddrop=e['snddrop'], nak=e['nak'], rexmit=e['rexmit'], belated=e['belated'], lat_rcv_min=e['lat_rcv_min'])
         if a.base in pair and a.head in pair:
             rows.append((scn, pair[a.base], pair[a.head]))
-    if not rows:
+        elif a.base in pair and a.head not in pair and broken.get(a.head):
+            died.append(scn)
+    if not rows and not died:
         print('no comparable runs', file=sys.stderr); sys.exit(2)
-    tb = sum(r[1]['total'] for r in rows) / len(rows); th = sum(r[2]['total'] for r in rows) / len(rows); delta = th - tb
-    worst = min(rows, key=lambda r: r[2]['total'] - r[1]['total'])
+    tb = sum(r[1]['total'] for r in rows) / len(rows) if rows else 0.0
+    th = sum(r[2]['total'] for r in rows) / len(rows) if rows else 0.0
+    delta = th - tb
+    worst_delta = min((r[2]['total'] - r[1]['total'] for r in rows), default=0.0)
     new_loss = [r[0] for r in rows if (r[2]['missing'] >= 3 and r[1]['missing'] == 0) or r[2]['missing'] > 2 * r[1]['missing'] + 5]
     violations = [r[0] for r in rows if r[2].get('lat_rcv_min', 1000) < 1000]   # SRTLA protocol minimum latency
-    regression = delta < -3.0 or (worst[2]['total'] - worst[1]['total']) < -10.0 or bool(new_loss) or bool(violations)
+    regression = delta < -3.0 or worst_delta < -10.0 or bool(new_loss) or bool(violations) or bool(died)
     verdict = 'regression' if regression else 'improvement' if delta > 3.0 else 'neutral'
     icon = {'regression': ':red_circle:', 'improvement': ':green_circle:', 'neutral': ':white_circle:'}[verdict]
 
@@ -116,15 +122,16 @@ def main():
         md.append('| %s%s | %.1f | %.1f | %+.1f | %s | %s | %s | %s | %s | %d / %d | %d / %d |' % (
             scn, flag, b['total'], h['total'], d, cell('delivery'), cell('efficiency'), cell('bond'), cell('recovery'), cell('latency'),
             b['missing'], h['missing'], h['rexmit'], h['belated']))
-    md += ['', 'Sub-scores are the head values, with the change against the base in brackets. %d scenario(s), %d run(s) each.' % (len(rows), rows[0][2]['runs'])]
+    md += ['', 'Sub-scores are the head values, with the change against the base in brackets. %d scenario(s), %d run(s) each.' % (len(rows), rows[0][2]['runs'] if rows else 0)]
     if new_loss: md.append('**Application-level loss beyond the base:** ' + ', '.join(new_loss))
     if violations: md.append('**Protocol violation, receiver latency below 1000 ms under SRTLA:** ' + ', '.join(violations))
-    if excluded: md.append('Excluded (host stall during the run): ' + ', '.join(excluded))
+    if died: md.append('**Head stream died in every run (base completed):** ' + ', '.join(died))
+    if excluded: md.append('Excluded runs: ' + ', '.join(excluded))
     text = '\n'.join(md)
     print(text)
     if a.markdown: open(a.markdown, 'w').write(text + '\n')
     if a.json:
-        json.dump(dict(base=a.base, head=a.head, total_base=tb, total_head=th, delta=delta, verdict=verdict, new_loss=new_loss, excluded=excluded,
+        json.dump(dict(base=a.base, head=a.head, total_base=tb, total_head=th, delta=delta, verdict=verdict, new_loss=new_loss, died=died, excluded=excluded,
                        scenarios={scn: dict(base=b, head=h) for scn, b, h in rows}), open(a.json, 'w'), indent=1)
     if a.fail_on_regression and regression:
         sys.exit(1)
