@@ -4,18 +4,26 @@
 # testing/srtla-e2e/README.md), scores the runs and, on pull requests, posts the scorecard as a
 # comment. build.sh clones the BELABOX repositories at pinned commits and builds them unmodified.
 #
-# Pull requests run the 'smoke' set. The label 'e2e-full' runs the 'ci' set (whole catalogue at
-# 2000 and 5000 ms, 2 and 8 links, slow carriers); workflow_dispatch runs any set.
+# Which set runs, and against what:
+#   pull request             'smoke'; the full 'ci' set (whole catalogue at 2000 and 5000 ms, 2 and
+#                            8 links, slow carriers) when it changes srtla_rec.* or core.cpp, or
+#                            carries the label 'e2e-full'. Base: tip of main.
+#   nightly (main)           'ci', only if srtcore/, the harness or this workflow changed since the
+#                            last successful full run on main. Base: the commit of that run.
+#   workflow_dispatch        any set (default 'ci'), never skipped. Base: the 'base' input, else on
+#                            main the commit of the last successful full run, else the tip of main.
 name: srtla-e2e
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
     paths: ['srtcore/**', 'testing/srtla-e2e/**', '.github/workflows/srtla-e2e.yml']
+  schedule:
+    - cron: '17 2 * * *'
   workflow_dispatch:
     inputs:
       base:
-        description: 'git ref to compare against (default: tip of the default branch, main)'
+        description: 'git ref to compare against (default: last successful full run on main, else the tip of main)'
         default: ''
       scenarios:
         description: "scenario set or comma list for run_matrix.py (smoke, ci, full, ...)"
@@ -23,6 +31,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
   pull-requests: write
 
 concurrency:
@@ -31,41 +40,88 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  E2E_GROUPS: 20
   SEEDS: '1 2 3'
 
 jobs:
-  build:
+  gate:
     if: github.event.action != 'labeled' || github.event.label.name == 'e2e-full'
     runs-on: ubuntu-24.04
     outputs:
-      set: ${{ steps.set.outputs.set }}
+      run: ${{ steps.decide.outputs.run }}
+      set: ${{ steps.decide.outputs.set }}
+      base: ${{ steps.decide.outputs.base }}
+      groups: ${{ steps.decide.outputs.groups }}
     steps:
       - uses: actions/checkout@v4
         with:
           path: srt
           fetch-depth: 0
-      - name: Scenario set
-        id: set
+      - name: Decide set and base
+        id: decide
+        working-directory: srt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          INPUT_SET: ${{ inputs.scenarios }}
+          INPUT_BASE: ${{ inputs.base }}
+          FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'e2e-full') }}
+          MAIN: ${{ github.event.repository.default_branch }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          if [ "${{ github.event_name }}" = workflow_dispatch ]; then set="${{ inputs.scenarios }}"
-          elif ${{ contains(github.event.pull_request.labels.*.name, 'e2e-full') }}; then set=ci
-          else set=smoke; fi
-          echo "set=$set" >> "$GITHUB_OUTPUT"; echo "scenario set: $set"
+          WATCH='srtcore/ testing/srtla-e2e/ .github/workflows/srtla-e2e.yml'
+          # head commit of the last successful full run on main (nightly or manual)
+          last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/srtla-e2e.yml/runs?branch=$MAIN&status=success&per_page=50" \
+                   -q '[.workflow_runs[] | select(.event == "schedule" or .event == "workflow_dispatch")][0].head_sha // empty')
+          [ -n "$last" ] && ! git cat-file -e "$last^{commit}" 2>/dev/null && last=""
+          run=true
+          case "$EVENT" in
+            pull_request)
+              base=$(git rev-parse "origin/$MAIN")
+              if [ "$FULL_LABEL" = true ]; then set=ci; why="label e2e-full"
+              elif git diff --name-only "$base"...HEAD | grep -qE '^srtcore/(srtla_rec\.(h|cpp)|core\.cpp)$'; then set=ci; why="srtla_rec.* or core.cpp changed"
+              else set=smoke; why="default for pull requests"; fi ;;
+            schedule)
+              set=ci; base=${last:-$(git rev-parse HEAD)}
+              if [ -n "$last" ] && git diff --quiet "$last" HEAD -- $WATCH; then run=false; why="nothing changed since the last full run ($last)"
+              else why="changes since ${last:-the first run}"; fi ;;
+            workflow_dispatch)
+              set=${INPUT_SET:-ci}
+              if [ -n "$INPUT_BASE" ]; then base=$(git rev-parse "$INPUT_BASE")
+              elif [ "$REF_NAME" = "$MAIN" ] && [ -n "$last" ]; then base=$last
+              else base=$(git rev-parse "origin/$MAIN"); fi
+              why="manual run" ;;
+          esac
+          # smoke on 10 runners leaves room for the other jobs of a pull request; the full set on 20
+          if [ "$set" = smoke ]; then n=10; else n=20; fi
+          groups=$(seq -s, 1 "$n")
+          {
+            echo "run=$run"; echo "set=$set"; echo "base=$base"; echo "groups=[$groups]"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### srtla-e2e: ${set} set"
+            echo
+            echo "- reason: $why"
+            echo "- runners: $n"
+            echo "- head: $(git log --oneline -1 HEAD)"
+            echo "- base: $(git log --oneline -1 "$base")"
+            echo "- last successful full run on $MAIN: ${last:-none}"
+            [ "$run" = true ] || echo "- **skipped**"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: srt
+          fetch-depth: 0
       - name: Tools
         run: sudo apt-get update -q && sudo apt-get install -y -q ninja-build
-      - name: Resolve base (always the main branch unless overridden)
-        id: base
-        working-directory: srt
-        run: |
-          ref="${{ inputs.base }}"
-          [ -n "$ref" ] || ref="origin/${{ github.event.repository.default_branch }}"
-          echo "sha=$(git rev-parse "$ref")" >> "$GITHUB_OUTPUT"
-          echo "head: $(git log --oneline -1 HEAD)"
-          echo "base: $ref ($(git log --oneline -1 "$ref"))"
       - name: Build receivers, sender, srtla_send
         working-directory: srt/testing/srtla-e2e
-        run: ./build.sh head=HEAD base=${{ steps.base.outputs.sha }}
+        run: ./build.sh head=HEAD base=${{ needs.gate.outputs.base }}
       - uses: actions/upload-artifact@v4
         with:
           name: srtla-e2e-bin
@@ -77,14 +133,14 @@ jobs:
           retention-days: 3
 
   e2e:
-    needs: build
+    needs: [gate, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         # scenarios are split over the groups by estimated wall time (run_matrix.py split_groups)
-        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+        group: ${{ fromJSON(needs.gate.outputs.groups) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -98,8 +154,8 @@ jobs:
         run: |
           chmod +x build/receiver-base build/receiver-head build/sender build/srtla_send
           for seed in $SEEDS; do
-            ./run_matrix.py base,head "${{ needs.build.outputs.set }}" --parallel \
-              --group ${{ matrix.group }}/$E2E_GROUPS --out ci-s$seed --seed $seed
+            ./run_matrix.py base,head "${{ needs.gate.outputs.set }}" --parallel \
+              --group ${{ matrix.group }}/${{ strategy.job-total }} --out ci-s$seed --seed $seed
           done
       - uses: actions/upload-artifact@v4
         if: always()
@@ -110,7 +166,7 @@ jobs:
           if-no-files-found: ignore
 
   score:
-    needs: [build, e2e]
+    needs: [gate, e2e]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -138,7 +194,7 @@ jobs:
               print(seed, len(merged), 'scenarios merged')
           PY
           ./score.py "$outs" --base base --head head --markdown scorecard.md --json scorecard.json --fail-on-regression \
-            --title "SRTLA end-to-end score (${{ needs.build.outputs.set }})" || echo "regression=1" >> "$GITHUB_ENV"
+            --title "SRTLA end-to-end score (${{ needs.gate.outputs.set }})" || echo "regression=1" >> "$GITHUB_ENV"
           cat scorecard.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
@@ -152,7 +208,7 @@ jobs:
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/github-script@v7
         env:
-          SET: ${{ needs.build.outputs.set }}
+          SET: ${{ needs.gate.outputs.set }}
         with:
           script: |
             const fs = require('fs');

@@ -143,8 +143,11 @@ SETS['lat'] = [k for k in SCENARIOS if k.startswith('lat')]
 # not change plain SRT, so base and head have to come out identical here.
 SCENARIOS['plain_srt'] = dict(kbps=6000, dur=40, lat=2000, plain=True, links=[L(30, 5, 0.02, 0.01)], timeline=[])
 SETS['ci'].append('plain_srt')
-# the quick pull-request set: the reference catalogue plus the protocol floor and the plain SRT control
-SETS['smoke'] = SETS['rw'] + ['rw_floor', 'plain_srt']
+# the quick pull-request set: the reference catalogue plus the protocol floor and the plain SRT control,
+# and one scenario per configuration extreme (slow carriers, 8 and 2 links, 5000 ms); the slow and
+# 8-link picks are the ones that separated variants in past runs where the 2000 ms catalogue did not
+SETS['smoke'] = SETS['rw'] + ['rw_floor', 'plain_srt', 'rw_asym_dir_slow', 'rw_flapping_slow', 'rw_one_slow_links8',
+                              'rw_handover_links2', 'rw_bursty_lat5000']
 # --- loss-focused set: the scenarios that separate algorithms (the clean ones any algorithm passes) ---
 def all_links(ls, **o): return [dict(l, **o) for l in ls]
 SCENARIOS.update({
