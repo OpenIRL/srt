@@ -1,0 +1,43 @@
+name: Coverage
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  coverage:
+    name: Line coverage (gcovr)
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v7
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ninja-build libssl-dev
+        pipx install gcovr==8.9
+    - name: Configure
+      run: |
+        cmake -S . -B _build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DENABLE_CODE_COVERAGE=ON \
+          -DENABLE_UNITTESTS=ON -DENABLE_ENCRYPTION=ON -DENABLE_BONDING=ON -DENABLE_APPS=OFF \
+          -DCMAKE_C_FLAGS=-fprofile-update=atomic -DCMAKE_CXX_FLAGS=-fprofile-update=atomic
+    - name: Build
+      run: cmake --build _build
+    - name: Test
+      run: ctest --test-dir _build --timeout 300 --output-on-failure
+    - name: Report
+      if: always()
+      run: |
+        mkdir -p _build/coverage
+        gcovr --root . --object-directory _build --filter 'srtcore/' --filter 'haicrypt/' \
+          --exclude-unreachable-branches --exclude-throw-branches --gcov-ignore-parse-errors=negative_hits.warn_once_per_file \
+          --json-summary _build/coverage.json --html-details _build/coverage/index.html \
+          --txt _build/coverage.txt
+        python3 .github/scripts/coverage_summary.py _build/coverage.json >> "$GITHUB_STEP_SUMMARY"
+    - name: Upload HTML report
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: coverage-html
+        path: _build/coverage/
