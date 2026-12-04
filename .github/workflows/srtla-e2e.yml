@@ -91,8 +91,10 @@ jobs:
               else base=$(git rev-parse "origin/$MAIN"); fi
               why="manual run" ;;
           esac
-          # smoke on 10 runners leaves room for the other jobs of a pull request; the full set on 20
-          if [ "$set" = smoke ]; then n=10; else n=20; fi
+          # 20 concurrent jobs per organisation: pull requests leave room for their other checks
+          if [ "$set" = smoke ]; then n=10
+          elif [ "$EVENT" = pull_request ]; then n=15
+          else n=20; fi
           groups=$(seq -s, 1 "$n")
           {
             echo "run=$run"; echo "set=$set"; echo "base=$base"; echo "groups=[$groups]"
