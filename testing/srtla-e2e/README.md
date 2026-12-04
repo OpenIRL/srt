@@ -153,7 +153,7 @@ stay for macOS-native runs. Not covered: a Moblin sender
 | manual (`gh workflow run srtla-e2e.yml -f scenarios=ci`) | any set, never skipped | `base` input, else on `main` the last successful full run, else the tip of `main` |
 
 One job builds both receivers (base and head), libsrt and `srtla_send` from the pinned BELABOX/srt
-and BELABOX/srtla commits. Ten jobs (smoke) or twenty (any other set) run their share, split by estimated wall time,
+and BELABOX/srtla commits. Ten jobs (smoke), fifteen (full set on a pull request) or twenty (nightly and manual runs) run their share, split by estimated wall time,
 with three seeds; base and head run at the same time (`--parallel`) so both see the same machine
 load. A final job merges the results, runs `score.py` (median over the seeds), writes the
 scorecard to the job summary and, on pull requests, posts (or updates) one comment. A regression
