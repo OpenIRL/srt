@@ -1,0 +1,44 @@
+# clang-tidy on the fork's own SRTLA receiver only; upstream code is not checked.
+name: srtla-tidy
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  tidy:
+    name: clang-tidy (srtla_rec)
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v7
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ninja-build libssl-dev clang-tidy
+    - name: Configure (compile database)
+      run: |
+        cmake -S . -B _build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DENABLE_APPS=OFF \
+          -DENABLE_BONDING=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+        cmake --build _build
+    - name: clang-tidy
+      run: |
+        clang-tidy -p _build --quiet \
+          --checks='-*,bugprone-*,-bugprone-easily-swappable-parameters,performance-*,-performance-enum-size,cppcoreguidelines-init-variables,cppcoreguidelines-pro-type-member-init,modernize-use-nullptr,modernize-use-override,misc-unused-*' \
+          --header-filter='srtla_rec\.h' \
+          srtcore/srtla_rec.cpp > _build/tidy.txt 2>&1 || true
+        grep -E 'warning:|error:' _build/tidy.txt | sort -u | tee _build/tidy-findings.txt || true
+        {
+          echo "## clang-tidy (srtla_rec)"
+          echo
+          echo "| Check | Findings |"
+          echo "|---|---:|"
+          grep -oE '\[[a-z0-9.,-]+\]$' _build/tidy-findings.txt | sort | uniq -c | sort -rn \
+            | awk '{printf "| `%s` | %d |\n", $2, $1}'
+        } >> "$GITHUB_STEP_SUMMARY"
+        # bugprone-* and compiler errors fail the job; the rest is reported.
+        if grep -E '\[bugprone-|error:' _build/tidy-findings.txt; then
+          echo "::error::clang-tidy bugprone findings or errors in srtla_rec"
+          exit 1
+        fi
