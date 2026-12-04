@@ -11624,7 +11624,8 @@ int srt::CUDT::checkNAKTimer(const steady_clock::time_point& currtime)
 
             vector<int32_t> lossdata;
             int             confirmed_loss = 0;
-            int64_t         dbg_hold_us = 0, dbg_spacing_us = 0; size_t dbg_records = 0; // for the debug log below
+            int64_t         dbg_hold_us SRT_ATR_UNUSED = 0, dbg_spacing_us SRT_ATR_UNUSED = 0;
+            size_t          dbg_records SRT_ATR_UNUSED = 0; // for the debug log below
             {
                 ScopedLock lk(m_RcvLossLock);
 
