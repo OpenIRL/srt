@@ -53,7 +53,7 @@ class CUDT;
 class SrtlaRec
 {
 public:
-    // ---- Protocol constants (spec §7) ----
+    // ---- Protocol constants ----
     static const size_t   SRTLA_ID_LEN         = 256; // full group id (128 client + 128 server)
     static const size_t   SRTLA_ID_HALF        = 128;
     static const size_t   REG_LEN              = 2 + SRTLA_ID_LEN; // REG1/REG2 datagram length (258)
@@ -69,7 +69,7 @@ public:
     static const int64_t  LINK_FRESH_US        = 1000000; // age up to which a transit measurement counts
     static const int64_t  LINK_PASS_US         = 2000;    // period of the per-link pass in onPeriodic()
 
-    // ---- Timeouts (spec §6) ----
+    // ---- Timeouts ----
     static const int64_t  CLEANUP_PERIOD_MS    = 3000;  // link/group cleanup pass
     static const int64_t  LINK_IDLE_MS         = 4000;  // silence after which returning traffic starts recovery
     static const int64_t  LINK_TIMEOUT_MS      = 10000; // silence after which a link is removed
@@ -78,7 +78,7 @@ public:
     static const int32_t  SN_WINDOW_SIZE       = 65536; // retransmission-tracking bitmap
     static const int32_t  SN_WINDOW_MASK       = SN_WINDOW_SIZE - 1;
 
-    // ---- Wire type values (first big-endian uint16) (spec §2.1) ----
+    // ---- Wire type values (first big-endian uint16) ----
     static const uint16_t T_SRT_HANDSHAKE = 0x8000;
     static const uint16_t T_SRT_ACK       = 0x8002;
     static const uint16_t T_SRT_NAK       = 0x8003;
@@ -145,7 +145,7 @@ private:
         time_point   last_keepalive;
         bool         recovering;
 
-        // SRTLA-ACK batch: raw 31-bit SNs in receive order (spec §3.5).
+        // SRTLA-ACK batch: raw 31-bit SNs in receive order.
         uint32_t   ack_log[RECV_ACK_INT];
         int        ack_count;
         time_point ack_first_pending; // when the oldest unsent entry was queued
@@ -193,7 +193,7 @@ private:
         bool            has_last_addr;
         bool            data_seen;
 
-        // Retransmission sliding window (unique-byte accounting, spec §4.5).
+        // Retransmission sliding window (unique-byte accounting).
         std::vector<bool> sn_window;
         int32_t           sn_max;
         bool              sn_valid;
@@ -251,7 +251,7 @@ private:
         }
     };
 
-    // --- registration state machine (spec §4.2) ---
+    // --- registration state machine ---
     void handleReg1(const sockaddr_any& src, const uint8_t* wire);
     void handleReg2(const sockaddr_any& src, const uint8_t* wire);
 
