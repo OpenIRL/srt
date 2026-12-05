@@ -13,9 +13,10 @@ The base license is unchanged: every original SRT/libsrt file remains MPL-2.0.
 
 ## The SRTLA receiver extension is licensed separately
 
-The SRTLA receiver demux is an original implementation authored by **OpenIRL**:
+The SRTLA receiver demux is OpenIRL's own implementation. OpenIRL is a project of
+**sr digital / servusrene**, the copyright holder:
 
-> Copyright (c) 2026 OpenIRL
+> Copyright (c) 2026 sr digital / servusrene
 > SPDX-License-Identifier: **AGPL-3.0-only**
 
 You may use, modify and distribute these files under the terms of the **GNU
@@ -25,6 +26,10 @@ Affero General Public License, version 3.0 only**, the full text of which is in
 that if you run a modified version to provide a service over a network, you must
 offer the complete corresponding source of your version to the users of that
 service — i.e. **modifications must be made public**.
+
+The copyright holder also licenses these files as part of
+[OpenIRL Relay](https://github.com/OpenIRL/openirl-relay) under Relay's own
+terms; the AGPL does not apply to Relay.
 
 ## How the two licenses interact in a build
 

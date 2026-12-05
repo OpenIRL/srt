@@ -1,6 +1,6 @@
 /*
  * srtla_rec — SRTLA receiver demux for libsrt
- * Copyright (c) 2026 OpenIRL
+ * Copyright (c) 2026 sr digital / servusrene
  *
  * SPDX-License-Identifier: AGPL-3.0-only
  *
