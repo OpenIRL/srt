@@ -13,7 +13,16 @@
 
 #include <algorithm>
 #include <vector>
+
+#include "srt_attr_defs.h" // HAVE_CXX11
+#if HAVE_CXX11
 #include <random>
+#elif defined(_WIN32)
+#error "SRTLA needs C++11 on Windows (no C++03 CSPRNG)"
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 #include "srtla_rec.h"
 #include "channel.h"
@@ -86,7 +95,7 @@ size_t srt::SrtlaRec::rebuildWire(const CPacket& pkt, uint8_t* out, size_t outca
 
     const uint32_t* hdr = p.getHeader();
     for (int i = 0; i < 4; ++i)
-        store_be32(out + std::ptrdiff_t{4} * i, hdr[i]);
+        store_be32(out + std::ptrdiff_t(4) * i, hdr[i]);
 
     const uint8_t* pl = (const uint8_t*)p.data();
     if (p.isControl())
@@ -148,10 +157,10 @@ bool srt::SrtlaRec::ctEqual(const uint8_t* a, const uint8_t* b, size_t n)
     return diff == 0;
 }
 
-void srt::SrtlaRec::fillRandom(uint8_t* out, size_t n)
+bool srt::SrtlaRec::fillRandom(uint8_t* out, size_t n)
 {
-    // CSPRNG for the server half of the group id. std::random_device is a
-    // non-deterministic source on the supported platforms.
+    // CSPRNG for the server half of the group id.
+#if HAVE_CXX11
     static std::random_device rd;
     size_t i = 0;
     while (i < n)
@@ -160,6 +169,22 @@ void srt::SrtlaRec::fillRandom(uint8_t* out, size_t n)
         for (int b = 0; b < 4 && i < n; ++b, ++i)
             out[i] = uint8_t(r >> (8 * b));
     }
+    return true;
+#else
+    const int fd = ::open("/dev/urandom", O_RDONLY);
+    if (fd < 0)
+        return false;
+    size_t got = 0;
+    while (got < n)
+    {
+        const ssize_t r = ::read(fd, out + got, n - got);
+        if (r <= 0)
+            break;
+        got += size_t(r);
+    }
+    ::close(fd);
+    return got == n;
+#endif
 }
 
 // --------------------------------------------------------------------------
@@ -250,7 +275,7 @@ void srt::SrtlaRec::sendSrtlaAck(const sockaddr_any& dst, Link& l)
     store_be32(buf, uint32_t(T_SRTLA_ACK) << 16); // 0x91000000
     const int n = l.ack_count;
     for (int i = 0; i < n; ++i)
-        store_be32(buf + 4 + std::ptrdiff_t{4} * i, l.ack_log[i]);
+        store_be32(buf + 4 + std::ptrdiff_t(4) * i, l.ack_log[i]);
     m_pChannel->sendtoRaw(dst, (const char*)buf, 4 + 4 * (size_t)n);
     l.ack_count = 0;
 }
@@ -317,10 +342,17 @@ void srt::SrtlaRec::handleReg1(const sockaddr_any& src, const uint8_t* wire)
     }
 
     // Rule 3-5: create the group, mint the server half, reply REG2.
+    uint8_t server_half[SRTLA_ID_HALF];
+    if (!fillRandom(server_half, SRTLA_ID_HALF))
+    {
+        LOGC(cnlog.Error, log << "SRTLA REG1 from " << src.str() << ": no random source -> REG_ERR");
+        sendShort(src, T_REG_ERR);
+        return;
+    }
     m_Groups.push_back(Group());
     Group& g = m_Groups.back();
-    memcpy(g.id, wire + 2, SRTLA_ID_HALF);              // client half [0..127]
-    fillRandom(g.id + SRTLA_ID_HALF, SRTLA_ID_HALF);    // server half [128..255]
+    memcpy(g.id, wire + 2, SRTLA_ID_HALF);                         // client half [0..127]
+    memcpy(g.id + SRTLA_ID_HALF, server_half, SRTLA_ID_HALF);      // server half [128..255]
     g.created_at    = steady_clock::now();
     g.last_addr     = src;
     g.has_last_addr = true;
