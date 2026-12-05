@@ -28,7 +28,7 @@
 #ifndef INC_SRT_SRTLA_REC_H
 #define INC_SRT_SRTLA_REC_H
 
-#include <cstdint>
+#include <stdint.h>
 #include <cstring>
 #include <list>
 #include <map>
@@ -273,7 +273,7 @@ private:
     static size_t   rebuildWire(const CPacket& pkt, uint8_t* out, size_t outcap);
     static uint32_t fnv1a(const sockaddr_any& addr);
     static bool     ctEqual(const uint8_t* a, const uint8_t* b, size_t n);
-    static void     fillRandom(uint8_t* out, size_t n);
+    static bool     fillRandom(uint8_t* out, size_t n);
 
     CChannel*    m_pChannel;
     sync::Mutex  m_Lock;
