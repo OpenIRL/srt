@@ -47,7 +47,5 @@ Consequences:
 
 ## Attribution
 
-SRTLA (SRT Link Aggregation) as a protocol originates with the BELABOX / OpenIRL
-`srtla` project. This libsrt-integrated receiver is an independent implementation
-of that protocol; it does not incorporate source code from the standalone
-`srtla_rec` / `srtla_send` programs.
+SRTLA (SRT Link Aggregation) was created by the BELABOX project. `srtla_rec.*`
+is OpenIRL's own implementation of the protocol.
