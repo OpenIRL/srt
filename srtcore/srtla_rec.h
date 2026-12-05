@@ -68,6 +68,13 @@ public:
     static const size_t   NAK_FANOUT           = 2;       // links a loss report is duplicated over
     static const int64_t  LINK_FRESH_US        = 1000000; // age up to which a transit measurement counts
     static const int64_t  LINK_PASS_US         = 2000;    // period of the per-link pass in onPeriodic()
+
+    // ---- Timeouts (spec §6) ----
+    static const int64_t  CLEANUP_PERIOD_MS    = 3000;  // link/group cleanup pass
+    static const int64_t  LINK_IDLE_MS         = 4000;  // silence after which returning traffic starts recovery
+    static const int64_t  LINK_TIMEOUT_MS      = 10000; // silence after which a link is removed
+    static const int64_t  RECOVERY_MS          = 5000;  // recovery length
+    static const int64_t  KEEPALIVE_PERIOD_MS  = 1000;  // keepalive cadence during recovery
     static const int32_t  SN_WINDOW_SIZE       = 65536; // retransmission-tracking bitmap
     static const int32_t  SN_WINDOW_MASK       = SN_WINDOW_SIZE - 1;
 

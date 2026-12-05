@@ -85,6 +85,50 @@ public:
         return -1;
     }
 
+    // A keepalive tagged so its echo can be told apart from keepalives the receiver sends itself.
+    void sendTaggedKeepalive()
+    {
+        uint8_t ka[32] = {0x90, 0x00, 'e', 'c', 'h', 'o'};
+        send(ka, sizeof ka);
+    }
+
+    bool awaitTaggedEcho()
+    {
+        uint8_t in[1500];
+        for (int i = 0; i < 32; ++i)
+        {
+            const int n = await(0x9000, in, sizeof in);
+            if (n < 0)
+                return false;
+            if (n >= 6 && memcmp(in + 2, "echo", 4) == 0)
+                return true;
+        }
+        return false;
+    }
+
+    // Untagged keepalives received within the given time.
+    int countKeepalives(std::chrono::milliseconds window)
+    {
+        const std::chrono::steady_clock::time_point end = std::chrono::steady_clock::now() + window;
+        int count = 0;
+        uint8_t in[1500];
+        while (std::chrono::steady_clock::now() < end)
+        {
+            const ssize_t n = recv(m_fd, in, sizeof in, 0);
+            if (n >= 2 && wireType(in) == 0x9000 && (n < 6 || memcmp(in + 2, "echo", 4) != 0))
+                ++count;
+        }
+        return count;
+    }
+
+    void drain()
+    {
+        uint8_t in[1500];
+        while (recv(m_fd, in, sizeof in, MSG_DONTWAIT) > 0)
+        {
+        }
+    }
+
     bool registerLink()
     {
         uint8_t reg[REG_LEN] = {0x92, 0x00};
@@ -143,6 +187,35 @@ TEST_F(TestSrtla, ShortKeepaliveIsAnswered)
         uint8_t in[1500];
         EXPECT_GE(link.await(0x9000, in, sizeof in), 2) << "keepalive of " << len << " bytes";
     }
+}
+
+// A link silent for longer than 4 s stays registered until 10 s; traffic returning in
+// between starts recovery, during which the receiver sends a keepalive every second.
+TEST_F(TestSrtla, IdleLinkRecovers)
+{
+    listen();
+    Link link;
+    ASSERT_TRUE(link.registerLink());
+
+    std::this_thread::sleep_for(std::chrono::seconds(8));
+    link.drain();
+    link.sendTaggedKeepalive();
+    ASSERT_TRUE(link.awaitTaggedEcho()) << "link removed after 8 s";
+
+    EXPECT_GE(link.countKeepalives(std::chrono::milliseconds(4500)), 3);
+}
+
+TEST_F(TestSrtla, SilentLinkIsRemoved)
+{
+    listen();
+    Link link;
+    ASSERT_TRUE(link.registerLink());
+
+    // Up to 10 s silence plus one 3 s cleanup period.
+    std::this_thread::sleep_for(std::chrono::milliseconds(14500));
+    link.drain();
+    link.sendTaggedKeepalive();
+    EXPECT_FALSE(link.awaitTaggedEcho());
 }
 
 #ifdef SRT_ENABLE_ENCRYPTION

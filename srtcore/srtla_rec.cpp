@@ -509,7 +509,7 @@ srt::SrtlaRec::Ingress srt::SrtlaRec::onIngress(const sockaddr_any& src, CUnit* 
     Link*  l = ref.l;
 
     // 3. Liveness / recovery.
-    if (count_milliseconds(now - l->last_rcvd) > 4000 && !l->recovering)
+    if (count_milliseconds(now - l->last_rcvd) > LINK_IDLE_MS && !l->recovering)
     {
         l->recovering     = true;
         l->recovery_start = now;
@@ -783,11 +783,24 @@ void srt::SrtlaRec::onPeriodic(const time_point& now)
             {
                 if (it->ack_count > 0 && count_microseconds(now - it->ack_first_pending) >= ACK_FLUSH_US)
                     sendSrtlaAck(it->addr, *it);
+
+                if (it->recovering)
+                {
+                    if (count_milliseconds(now - it->recovery_start) >= RECOVERY_MS)
+                    {
+                        it->recovering = false;
+                    }
+                    else if (count_milliseconds(now - it->last_keepalive) >= KEEPALIVE_PERIOD_MS)
+                    {
+                        sendKeepalive(it->addr);
+                        it->last_keepalive = now;
+                    }
+                }
             }
         }
     }
 
-    if (count_milliseconds(now - m_LastCleanup) >= 3000) // CLEANUP_PERIOD
+    if (count_milliseconds(now - m_LastCleanup) >= CLEANUP_PERIOD_MS)
     {
         doCleanup(now);
         m_LastCleanup = now;
@@ -816,10 +829,9 @@ void srt::SrtlaRec::doCleanup(const time_point& now)
 {
     for (std::list<Group>::iterator g = m_Groups.begin(); g != m_Groups.end();)
     {
-        // Drop links idle for more than CONN_TIMEOUT (4 s).
         for (std::list<Link>::iterator it = g->links.begin(); it != g->links.end();)
         {
-            if (count_milliseconds(now - it->last_rcvd) > 4000)
+            if (count_milliseconds(now - it->last_rcvd) > LINK_TIMEOUT_MS)
             {
                 HLOGC(cnlog.Debug, log << "SRTLA link timeout " << it->addr.str());
                 m_LinkMap.erase(it->addr);
@@ -827,19 +839,6 @@ void srt::SrtlaRec::doCleanup(const time_point& now)
             }
             else
             {
-                // Recovery: send more frequent keepalives; complete after 5 s healthy.
-                if (it->recovering)
-                {
-                    if (count_milliseconds(now - it->recovery_start) >= 5000) // RECOVERY_CHANCE_PERIOD
-                    {
-                        it->recovering = false;
-                    }
-                    else if (count_milliseconds(now - it->last_keepalive) >= 1000) // KEEPALIVE_PERIOD
-                    {
-                        sendKeepalive(it->addr);
-                        it->last_keepalive = now;
-                    }
-                }
                 ++it;
             }
         }
