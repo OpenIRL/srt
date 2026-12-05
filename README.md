@@ -1,3 +1,51 @@
+<!-- OpenIRL fork section. Everything below the horizontal rule is the upstream README, unchanged. -->
+# OpenIRL fork of Haivision SRT
+
+This repository is the OpenIRL fork of [Haivision SRT](https://github.com/Haivision/srt).
+It adds an SRTLA (SRT Link Aggregation) receiver to libsrt. OpenIRL Relay uses it as a submodule.
+
+**What it adds**
+
+- `SRTO_SRTLA`: a listener accepts SRTLA bonded links on its own UDP port and merges them into one SRT connection.
+- `srt_srtla_stats()`: per-link statistics of an SRTLA connection.
+- Receiver behaviour for bonded links. It is active only on connections accepted with `SRTO_SRTLA`.
+- `pktRcvLossConfirmed`, `pktRcvLossConfirmedTotal`, `pctSndQuality` and `pctRcvQuality` in `SRT_TRACEBSTATS`.
+
+Details: [docs/features/srtla.md](docs/features/srtla.md). Changes per release: [CHANGELOG.OpenIRL.md](CHANGELOG.OpenIRL.md).
+
+**Versions and branches**
+
+Releases are tagged `v<upstream version>+openirl.<N>`. `v1.5.7+openirl.0` is Haivision SRT 1.5.7 with the first OpenIRL release on top of it.
+Build from a release tag. `main` is the development branch.
+
+**Build**
+
+```shell
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
+
+The upstream build options apply ([docs/build/build-options.md](docs/build/build-options.md)).
+Encryption is on by default and needs OpenSSL; `-DENABLE_ENCRYPTION=OFF` builds without it.
+With CMake 4, set `CMAKE_POLICY_VERSION_MINIMUM=3.5` in the environment, because the tree declares an older minimum version.
+Unit tests: add `-DENABLE_UNITTESTS=ON` and run `build/test-srt`.
+The SRTLA end-to-end harness is described in [testing/srtla-e2e/README.md](testing/srtla-e2e/README.md).
+
+**License**
+
+`srtcore/srtla_rec.cpp` and `srtcore/srtla_rec.h` are AGPL-3.0-only. All other files keep the upstream MPL-2.0 license.
+Every build of this tree includes the SRTLA files. Read [LICENSING.md](LICENSING.md) before you distribute a build.
+
+**Upstream**
+
+The fork follows stable Haivision SRT releases.
+A weekly workflow (`.github/workflows/upstream-sync.yml`) opens an issue when a new stable release appears.
+The release is merged with `scripts/upstream-merge.sh`.
+Report issues in plain SRT to [Haivision/srt](https://github.com/Haivision/srt) and issues in the SRTLA parts to [OpenIRL/srt](https://github.com/OpenIRL/srt).
+See [SECURITY.md](SECURITY.md) for security reports.
+
+---
+
 # Secure Reliable Transport (SRT) Protocol
 
 [About SRT](#what-is-srt) | [Features](#features) | [Getting Started](#getting-started-with-srt) | [Build Instructions](#build-instructions) | [Sample Apps and Tools](#sample-applications-and-tools) | [Contribute](#contributing) | [License](#license) | [Releases](#release-history)

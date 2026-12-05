@@ -1,3 +1,7 @@
+> **OpenIRL fork:** changes to the SRTLA parts go to [OpenIRL/srt](https://github.com/OpenIRL/srt), everything else to [Haivision/srt](https://github.com/Haivision/srt).
+> Fork pull requests use Conventional Commits messages (`feat: ...`, `fix(srtla): ...`) and target `main`.
+> Changes to the SRTLA files need a Contributor License Agreement, which is not published yet. Until then, please open an issue.
+
 ## License
 
 By contributing code to the [SRT project](https://github.com/Haivision/srt/), you agree to license your contribution under the [MPLv2.0 License](LICENSE).
