@@ -116,7 +116,7 @@ size_t srt::SrtlaRec::rebuildWire(const CPacket& pkt, uint8_t* out, size_t outca
 }
 
 // FNV-1a 32-bit over the link's address bytes + port (network order as stored).
-// For IPv4 this hashes addr(4)+port(2), byte-identical to the reference (spec §7);
+// For IPv4 this hashes addr(4)+port(2);
 // IPv6 hashes the full address + port.
 uint32_t srt::SrtlaRec::fnv1a(const sockaddr_any& addr)
 {
@@ -148,7 +148,7 @@ uint32_t srt::SrtlaRec::fnv1a(const sockaddr_any& addr)
 }
 
 // Constant-time comparison of two group ids (no early-out) to avoid timing side
-// channels on the 256-byte id (spec §7).
+// channels on the 256-byte id.
 bool srt::SrtlaRec::ctEqual(const uint8_t* a, const uint8_t* b, size_t n)
 {
     uint8_t diff = 0;
@@ -249,7 +249,7 @@ void srt::SrtlaRec::sendReg3(const sockaddr_any& dst)
     sendShort(dst, T_REG3);
 }
 
-// Short control packet: 2-byte type zero-padded to MIN_PAD (32) bytes (spec §2.2).
+// Short control packet: 2-byte type zero-padded to MIN_PAD (32) bytes.
 void srt::SrtlaRec::sendShort(const sockaddr_any& dst, uint16_t type)
 {
     uint8_t buf[MIN_PAD];
@@ -263,7 +263,7 @@ void srt::SrtlaRec::sendKeepalive(const sockaddr_any& dst)
     sendShort(dst, T_KEEPALIVE);
 }
 
-// SRTLA ACK (spec §3.5): 44 bytes = header word 0x91000000 followed by 10 acked
+// SRTLA ACK: 44 bytes = header word 0x91000000 followed by 10 acked
 // SRT data sequence numbers (big-endian, as received).
 void srt::SrtlaRec::sendSrtlaAck(const sockaddr_any& dst, Link& l)
 {
@@ -280,7 +280,7 @@ void srt::SrtlaRec::sendSrtlaAck(const sockaddr_any& dst, Link& l)
     l.ack_count = 0;
 }
 
-// Echo a received keepalive verbatim, padded to at least MIN_PAD (spec §3.4).
+// Echo a received keepalive verbatim, padded to at least MIN_PAD.
 void srt::SrtlaRec::echoKeepalive(const sockaddr_any& dst, CPacket& pkt)
 {
     uint8_t buf[1500];
@@ -299,7 +299,7 @@ void srt::SrtlaRec::echoKeepalive(const sockaddr_any& dst, CPacket& pkt)
 }
 
 // --------------------------------------------------------------------------
-// Registration state machine (spec §4.2)
+// Registration state machine
 // --------------------------------------------------------------------------
 
 void srt::SrtlaRec::handleReg1(const sockaddr_any& src, const uint8_t* wire)
@@ -416,7 +416,7 @@ void srt::SrtlaRec::handleReg2(const sockaddr_any& src, const uint8_t* wire)
 }
 
 // --------------------------------------------------------------------------
-// Accounting helpers (spec §4.5)
+// Accounting helpers
 // --------------------------------------------------------------------------
 
 bool srt::SrtlaRec::trackSn(Group& g, int32_t sn)
@@ -463,7 +463,7 @@ bool srt::SrtlaRec::trackSn(Group& g, int32_t sn)
 }
 
 // --------------------------------------------------------------------------
-// Ingress (spec §4.3)
+// Ingress
 // --------------------------------------------------------------------------
 
 srt::SrtlaRec::Ingress srt::SrtlaRec::onIngress(const sockaddr_any& src, CUnit* unit)
@@ -509,7 +509,7 @@ srt::SrtlaRec::Ingress srt::SrtlaRec::onIngress(const sockaddr_any& src, CUnit* 
     Link*  l = ref.l;
 
     // 3. Liveness / recovery.
-    if (count_milliseconds(now - l->last_rcvd) > 4000 && !l->recovering)
+    if (count_milliseconds(now - l->last_rcvd) > LINK_IDLE_MS && !l->recovering)
     {
         l->recovering     = true;
         l->recovery_start = now;
@@ -630,7 +630,7 @@ srt::SrtlaRec::Ingress srt::SrtlaRec::onIngress(const sockaddr_any& src, CUnit* 
 }
 
 // --------------------------------------------------------------------------
-// Egress (spec §4.6 / §5)
+// Egress
 // --------------------------------------------------------------------------
 
 bool srt::SrtlaRec::onEgress(const sockaddr_any& peer, CPacket& pkt, const sockaddr_any& src)
@@ -691,7 +691,7 @@ bool srt::SrtlaRec::onEgress(const sockaddr_any& peer, CPacket& pkt, const socka
 }
 
 // --------------------------------------------------------------------------
-// Binding (spec §4.4)
+// Binding
 // --------------------------------------------------------------------------
 
 void srt::SrtlaRec::bindGroup(const sockaddr_any& peer, CUDT* u)
@@ -756,7 +756,7 @@ void srt::SrtlaRec::resetAccounting(Group& g)
 }
 
 // --------------------------------------------------------------------------
-// Periodic: timeouts, recovery keepalives, per-second stats (spec §6, §3.6)
+// Periodic: timeouts, recovery keepalives, per-second stats
 // --------------------------------------------------------------------------
 
 void srt::SrtlaRec::onPeriodic(const time_point& now)
@@ -783,11 +783,24 @@ void srt::SrtlaRec::onPeriodic(const time_point& now)
             {
                 if (it->ack_count > 0 && count_microseconds(now - it->ack_first_pending) >= ACK_FLUSH_US)
                     sendSrtlaAck(it->addr, *it);
+
+                if (it->recovering)
+                {
+                    if (count_milliseconds(now - it->recovery_start) >= RECOVERY_MS)
+                    {
+                        it->recovering = false;
+                    }
+                    else if (count_milliseconds(now - it->last_keepalive) >= KEEPALIVE_PERIOD_MS)
+                    {
+                        sendKeepalive(it->addr);
+                        it->last_keepalive = now;
+                    }
+                }
             }
         }
     }
 
-    if (count_milliseconds(now - m_LastCleanup) >= 3000) // CLEANUP_PERIOD
+    if (count_milliseconds(now - m_LastCleanup) >= CLEANUP_PERIOD_MS)
     {
         doCleanup(now);
         m_LastCleanup = now;
@@ -816,10 +829,9 @@ void srt::SrtlaRec::doCleanup(const time_point& now)
 {
     for (std::list<Group>::iterator g = m_Groups.begin(); g != m_Groups.end();)
     {
-        // Drop links idle for more than CONN_TIMEOUT (4 s).
         for (std::list<Link>::iterator it = g->links.begin(); it != g->links.end();)
         {
-            if (count_milliseconds(now - it->last_rcvd) > 4000)
+            if (count_milliseconds(now - it->last_rcvd) > LINK_TIMEOUT_MS)
             {
                 HLOGC(cnlog.Debug, log << "SRTLA link timeout " << it->addr.str());
                 m_LinkMap.erase(it->addr);
@@ -827,19 +839,6 @@ void srt::SrtlaRec::doCleanup(const time_point& now)
             }
             else
             {
-                // Recovery: send more frequent keepalives; complete after 5 s healthy.
-                if (it->recovering)
-                {
-                    if (count_milliseconds(now - it->recovery_start) >= 5000) // RECOVERY_CHANCE_PERIOD
-                    {
-                        it->recovering = false;
-                    }
-                    else if (count_milliseconds(now - it->last_keepalive) >= 1000) // KEEPALIVE_PERIOD
-                    {
-                        sendKeepalive(it->addr);
-                        it->last_keepalive = now;
-                    }
-                }
                 ++it;
             }
         }

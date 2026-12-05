@@ -81,6 +81,8 @@ TEMPLATES = {
     'flapping':  lambda ls, lat: dict(kbps=8000, dur=dur_for(lat, 60), links=ls, timeline=outages(len(ls) // 2, 10, 4, 8, 58)),
     # handover / short tunnel: 3 s outage every 15 s on the fastest link
     'handover':  lambda ls, lat: dict(kbps=8000, dur=dur_for(lat, 60), links=ls, timeline=outages(0, 15, 3, 10, 58)),
+    # tunnel: the fastest link is out for 8 s every 25 s (longer than a handover, shorter than the link timeout)
+    'tunnel':    lambda ls, lat: dict(kbps=8000, dur=dur_for(lat, 60), links=ls, timeline=outages(0, 25, 8, 10, 58)),
     # a modem that boots late: the slowest link joins at t=15 (srtla_send re-registers it once the path opens)
     'join_late': lambda ls, lat: dict(kbps=8000, dur=dur_for(lat, 50), links=with_(ls, -1, up=False), timeline=[dict(t=15, link=len(ls) - 1, set=dict(up=True))]),
     # uplink fast but downlink +90 ms on every link (LTE uplink scheduling): the NAK/ACK path is the slow one
