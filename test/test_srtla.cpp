@@ -23,7 +23,9 @@ namespace
 const int    PORT     = 5251;
 const size_t REG_LEN  = 258;
 const size_t ID_HALF  = 128;
+#ifdef SRT_ENABLE_ENCRYPTION
 const char   PASS[]   = "correcthorsebattery";
+#endif
 
 sockaddr_in loopback(int port)
 {
