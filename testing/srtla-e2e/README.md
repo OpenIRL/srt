@@ -101,7 +101,7 @@ as hundreds of sender drops and an e2e p99 far above the latency, and is not a r
 
 ## Scenario catalogue
 
-The `rw_*` scenarios are generated from 15 templates, each the four-link picture of one thing a
+The `rw_*` scenarios are generated from 16 templates, each the four-link picture of one thing a
 bonded mobile encoder meets on the road. Every template runs with any link set, link count and
 latency; the reference is four decent carriers (25/40/55/70 ms one-way, 0.5 % loss) at 2000 ms.
 
@@ -113,6 +113,7 @@ latency; the reference is four decent carriers (25/40/55/70 ms one-way, 0.5 % lo
 | `bursty` | Gilbert-Elliott burst loss (~10-packet bursts) on two links |
 | `flapping` | one modem drops out for 4 s every 10 s |
 | `handover` | 3 s outage every 15 s on the fastest link (cell handover, short tunnel) |
+| `tunnel` | 8 s outage every 25 s on the fastest link (longer than a handover, shorter than the link timeout) |
 | `join_late` | a modem boots 15 s into the stream and registers while streaming |
 | `asym_dir` | uplink as configured but downlink +90 ms on every link (the NAK/ACK path is the slow one) |
 | `reorder` | HARQ-style reordering inside every link (15 ms non-FIFO jitter) |
@@ -125,14 +126,14 @@ Dimensions and sets (`run_matrix.py VARIANTS <set>`):
 
 | set | what | scenarios |
 |---|---|---|
-| `rw` | the reference: four carriers, 2000 ms | 15 |
-| `rw-lat` | the catalogue at 1000, 3000, 4000, 5000 ms (`_lat<N>`) | 60 |
-| `rw-slow` | the catalogue on slow carriers 100/120/140/160 ms (`_slow`) | 15 |
-| `rw-links` | the catalogue with 2, 3, 5, 6, 7, 8 links (`_links<N>`; delays 25 + 15 ms per link) | 90 |
+| `rw` | the reference: four carriers, 2000 ms | 16 |
+| `rw-lat` | the catalogue at 1000, 3000, 4000, 5000 ms (`_lat<N>`) | 64 |
+| `rw-slow` | the catalogue on slow carriers 100/120/140/160 ms (`_slow`) | 16 |
+| `rw-links` | the catalogue with 2, 3, 5, 6, 7, 8 links (`_links<N>`; delays 25 + 15 ms per link) | 96 |
 | `rw-extra` | one link 1.1 s / 2 s late, a bloat ramp to 2 s, the slow link listed first (TSBPD time base) | 4 |
 | `loss` | the lossy scenarios that separate algorithms (the clean ones any algorithm passes): dead zone in two strengths, 8 % on all links, 15 % on two, bursts on all four, handover with loss, capacity, a slow link with loss, 4 % at the 1000 ms floor | 10 |
-| `ci` | the pull-request set: `rw` plus the extremes of each dimension on the whole catalogue: 5000 ms, 2 links, 8 links, slow carriers, and `rw_floor` (both sides ask for 500 ms; the receiver must raise to the SRTLA minimum of 1000 ms). What holds at both ends is assumed to hold in between. | 76 |
-| `full` | everything except the 5-minute `rw_soak` | 195 |
+| `ci` | the pull-request set: `rw` plus the extremes of each dimension on the whole catalogue: 5000 ms, 2 links, 8 links, slow carriers, and `rw_floor` (both sides ask for 500 ms; the receiver must raise to the SRTLA minimum of 1000 ms). What holds at both ends is assumed to hold in between. | 81 |
+| `full` | everything except the 5-minute `rw_soak` | 230 |
 
 SRTLA does not run below 1000 ms receiver latency (protocol rule, see `SRTO_SRTLA` in
 `docs/API/API-socket-options.md`; `score.py` flags any run below it) and encoders use 2000 (BELABOX)
@@ -148,7 +149,7 @@ stay for macOS-native runs. Not covered: a Moblin sender
 
 | trigger | set | base |
 |---|---|---|
-| pull request touching `srtcore/` or this directory | `smoke` (22 scenarios); `ci` (77) if it changes `srtla_rec.*` or `core.cpp`, or carries the label `e2e-full` | tip of `main` |
+| pull request touching `srtcore/` or this directory | `smoke` (23 scenarios); `ci` (82) if it changes `srtla_rec.*` or `core.cpp`, or carries the label `e2e-full` | tip of `main` |
 | nightly on `main` | `ci`, skipped if `srtcore/`, this directory and the workflow are unchanged since the last successful full run | the commit of that run |
 | manual (`gh workflow run srtla-e2e.yml -f scenarios=ci`) | any set, never skipped | `base` input, else on `main` the last successful full run, else the tip of `main` |
 
