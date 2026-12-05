@@ -143,6 +143,7 @@ TEST_F(TestSrtla, ShortKeepaliveIsAnswered)
     }
 }
 
+#ifdef SRT_ENABLE_ENCRYPTION
 // The sender announces each new key in an extended control packet (type 0xFFFF).
 TEST_F(TestSrtla, EncryptedStreamSurvivesKeyRefresh)
 {
@@ -209,5 +210,6 @@ TEST_F(TestSrtla, EncryptedStreamSurvivesKeyRefresh)
     srt_close(caller);
     srt_close(accepted);
 }
+#endif // SRT_ENABLE_ENCRYPTION
 
 #endif // _WIN32
