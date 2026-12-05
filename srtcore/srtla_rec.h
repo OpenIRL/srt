@@ -171,6 +171,7 @@ private:
             , prev_transit(0)
             , have_prev_transit(false)
         {
+            memset(ack_log, 0, sizeof ack_log);
         }
     };
 
