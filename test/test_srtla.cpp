@@ -218,6 +218,45 @@ TEST_F(TestSrtla, SilentLinkIsRemoved)
     EXPECT_FALSE(link.awaitTaggedEcho());
 }
 
+// A link registered in another group must not reach this group's connection.
+TEST_F(TestSrtla, OtherGroupCannotReachConnection)
+{
+    listen();
+
+    int port = 0;
+    {
+        Link link;
+        ASSERT_TRUE(link.registerLink());
+        port = link.localPort();
+    }
+    SRTSOCKET caller = srt_create_socket();
+    sockaddr_in local = loopback(port);
+    ASSERT_NE(srt_bind(caller, (sockaddr*)&local, sizeof local), SRT_ERROR);
+    sockaddr_in peer = loopback(PORT);
+    ASSERT_NE(srt_connect(caller, (sockaddr*)&peer, sizeof peer), SRT_ERROR);
+    SRTSOCKET accepted = srt_accept(m_listener, NULL, NULL);
+    ASSERT_NE(accepted, SRT_INVALID_SOCK);
+
+    SRT_TRACEBSTATS before;
+    ASSERT_NE(srt_bstats(accepted, &before, 0), SRT_ERROR);
+
+    Link other;
+    ASSERT_TRUE(other.registerLink());
+    // SRT data packets addressed to the accepted socket.
+    uint8_t data[48] = {0, 0, 0, 5, 0xC0};
+    const uint32_t id = htonl(uint32_t(accepted));
+    memcpy(data + 12, &id, 4);
+    for (int i = 0; i < 5; ++i)
+        other.send(data, sizeof data);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+
+    SRT_TRACEBSTATS after;
+    ASSERT_NE(srt_bstats(accepted, &after, 0), SRT_ERROR);
+    EXPECT_EQ(after.pktRecvTotal, before.pktRecvTotal);
+    srt_close(caller);
+    srt_close(accepted);
+}
+
 #ifdef SRT_ENABLE_ENCRYPTION
 // The sender announces each new key in an extended control packet (type 0xFFFF).
 TEST_F(TestSrtla, EncryptedStreamSurvivesKeyRefresh)

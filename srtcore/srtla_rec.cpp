@@ -549,6 +549,11 @@ srt::SrtlaRec::Ingress srt::SrtlaRec::onIngress(const sockaddr_any& src, CUnit* 
     if (!valid_len || total < SRT_MIN_LEN)
         return SRTLA_DROP;
 
+    // Only to a listener (id 0, handshake) or to the connection bound to this link's group.
+    const SRTSOCKET dst = SRTSOCKET(pkt.getHeader()[SRT_PH_ID]);
+    if (dst != 0 && !(g->bound && dst == g->socket_id))
+        return SRTLA_DROP;
+
     g->last_addr     = src;
     g->has_last_addr = true;
     g->data_seen     = true;
@@ -559,10 +564,8 @@ srt::SrtlaRec::Ingress srt::SrtlaRec::onIngress(const sockaddr_any& src, CUnit* 
         // Count first-seen (group-wide) sequence numbers as unique. First-seen tracking,
         // not the rexmit flag: a retransmit the receiver never got is still new.
         const int32_t sn     = int32_t(w0 & 0x7FFFFFFF);
-        // Accounting covers the bound connection only: packets for another socket on the
-        // same group (stragglers of the previous connection, a reconnect being refused) run
-        // in their own sequence-number and timestamp space and would corrupt the window.
-        const bool    ours   = g->bound && SRTSOCKET(pkt.getHeader()[SRT_PH_ID]) == g->socket_id;
+        // Accounting covers the bound connection only.
+        const bool    ours   = dst != 0;
         const bool    is_new = ours && trackSn(*g, sn);
         // A retransmission carries the original packet's timestamp, so it would measure the age
         // of the loss, not the link: under 20 % loss that inflated the spread to seconds and
