@@ -19,7 +19,8 @@ on:
     types: [opened, synchronize, reopened, labeled]
     paths: ['srtcore/**', 'testing/srtla-e2e/**', '.github/workflows/srtla-e2e.yml']
   schedule:
-    - cron: '17 2 * * *'
+    - cron: '17 3 * * *'
+      timezone: 'Europe/Berlin'
   workflow_dispatch:
     inputs:
       base:
@@ -46,6 +47,9 @@ jobs:
   gate:
     if: github.event.action != 'labeled' || github.event.label.name == 'e2e-full'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: write
     outputs:
       run: ${{ steps.decide.outputs.run }}
       set: ${{ steps.decide.outputs.set }}
@@ -82,7 +86,9 @@ jobs:
               else set=smoke; why="default for pull requests"; fi ;;
             schedule)
               set=ci; base=${last:-$(git rev-parse HEAD)}
-              if [ -n "$last" ] && git diff --quiet "$last" HEAD -- $WATCH; then run=false; why="nothing changed since the last full run ($last)"
+              hour=$(TZ=Europe/Berlin date +%H)
+              if [ "${hour#0}" -ge 7 ]; then run=false; late=true; why="started at ${hour}:xx Europe/Berlin, outside the night window (00-07)"
+              elif [ -n "$last" ] && git diff --quiet "$last" HEAD -- $WATCH; then run=false; why="nothing changed since the last full run ($last)"
               else why="changes since ${last:-the first run}"; fi ;;
             workflow_dispatch)
               set=${INPUT_SET:-ci}
@@ -91,7 +97,7 @@ jobs:
               else base=$(git rev-parse "origin/$MAIN"); fi
               why="manual run" ;;
           esac
-          # 20 concurrent jobs per organisation: pull requests leave room for their other checks
+          # Work split; at most 12 groups run at once (max-parallel), so other repos keep runners.
           if [ "$set" = smoke ]; then n=10
           elif [ "$EVENT" = pull_request ]; then n=15
           else n=20; fi
@@ -109,6 +115,11 @@ jobs:
             echo "- last successful full run on $MAIN: ${last:-none}"
             [ "$run" = true ] || echo "- **skipped**"
           } | tee -a "$GITHUB_STEP_SUMMARY"
+          # A late run ends cancelled, not successful: its head must not count as tested.
+          if [ "${late:-}" = true ]; then
+            gh run cancel "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY"
+            sleep 60
+          fi
 
   build:
     needs: gate
@@ -140,6 +151,8 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      # 20 concurrent jobs per organisation
+      max-parallel: 12
       matrix:
         # scenarios are split over the groups by estimated wall time (run_matrix.py split_groups)
         group: ${{ fromJSON(needs.gate.outputs.groups) }}
