@@ -3,8 +3,10 @@ name: Ubuntu MinGW
 on:
   push:
     branches: [ main ]
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE*', '.github/ISSUE_TEMPLATE/**']
   pull_request:
     branches: [ main ]
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE*', '.github/ISSUE_TEMPLATE/**']
     types: [opened, synchronize, reopened]
 jobs:
   build:
