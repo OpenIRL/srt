@@ -1638,26 +1638,23 @@ if in "non-blocking mode". The -1 value means no time limit.
 | ------------ | ----- | -------- | ------ | ----- | ------- | ----- | --- | ------ |
 | `SRTO_SRTLA` | fork  | pre-bind | `bool` |       | false   |       | RW  | S      |
 
-Set on a listener before binding, this designates the socket's UDP port as an SRTLA (SRT Link
-Aggregation) demux: bonded links register on it with the SRTLA protocol, their packets are merged
-into one SRT connection, and the receiver's SRT control packets are fanned back out over the links.
-A muxer designated this way never merges with a plain SRT muxer.
+Set on a listener before binding, this makes the socket's UDP port an SRTLA (SRT Link
+Aggregation) listener: a sender's bonded links register on it and are merged into one SRT
+connection. Such a port does not accept plain SRT callers.
 
-Accepted connections inherit the flag. On them it enables the SRTLA multipath delivery tuning
-(time-based loss reporting, reorder hold, loss-report fan-out) and enforces the **SRTLA minimum
-receiver latency of 1000 ms**:
+Accepted connections inherit the flag. On them it enables loss-recovery tuning for bonded links
+and enforces a **minimum receiver latency of 1000 ms**:
 
 - A lower [`SRTO_RCVLATENCY`](#SRTO_RCVLATENCY) / [`SRTO_LATENCY`](#SRTO_LATENCY) on the listener is
   raised to 1000 ms when the connection is accepted (logged at `note` level), and the raised value is
-  negotiated to the sender as its peer latency. The sender then buffers for the raised value as well.
-- The raise is one-directional: a latency of 1000 ms or more is left as configured.
-- Rationale: the reorder hold over bonded links may grow up to half the latency (capped at
-  500 ms) and one full recovery round trip has to fit behind it; below 1000 ms a lost
-  retransmission can no longer be recovered before the play deadline.
+  negotiated to the sender as its peer latency.
+- A latency of 1000 ms or more is left as configured.
 
-Encoders for bonded streaming default to 2000 ms (BELABOX) or 3000 ms; the practical
-recommendation for cellular bonding is 2000 ms or more. Latencies up to 5000 ms are exercised by
-the end-to-end harness in `testing/srtla-e2e`.
+For cellular bonding, 2000 ms or more is recommended.
+
+[Return to list](#list-of-options)
+
+---
 
 #### SRTO_STATE
 

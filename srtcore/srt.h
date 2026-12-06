@@ -240,12 +240,10 @@ typedef enum SRT_SOCKOPT {
    SRTO_MAXREXMITBW = 63,    // Maximum bandwidth limit for retransmision (Bytes/s)
 #endif
 
-   SRTO_SRTLA = 120, // On a listener: designate an SRTLA (link-aggregation) demux listener.
-                     // Inherited by accepted connections, where it also enables the SRTLA
-                     // multipath delivery tuning (retransmit-flag / ordered-delivery heuristics)
-                     // and enforces the SRTLA minimum receiver latency of 1000 ms: a lower
-                     // SRTO_RCVLATENCY / SRTO_LATENCY is raised on accept and the raised value
-                     // is negotiated to the sender. (Formerly SRTO_SRTLAPATCHES.)
+   SRTO_SRTLA = 120, // On a listener: accept SRTLA (link-aggregation) senders on this port.
+                     // Inherited by accepted connections, where it enforces a minimum receiver
+                     // latency of 1000 ms: a lower SRTO_RCVLATENCY / SRTO_LATENCY is raised on
+                     // accept and negotiated to the sender. (Formerly SRTO_SRTLAPATCHES.)
 
    SRTO_E_SIZE // Always last element, not a valid option.
 } SRT_SOCKOPT;
