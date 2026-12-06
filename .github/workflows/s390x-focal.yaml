@@ -1,10 +1,11 @@
 # Big-endian check: the unit tests on s390x, emulated with QEMU on an x86 runner. Emulation is slow,
-# so pull requests run it only when library, test or build code changes.
+# so it runs only when library, test or build code changes.
 name: s390x
 
 on:
   push:
     branches: [ main ]
+    paths: ['srtcore/**', 'haicrypt/**', 'common/**', 'test/**', 'CMakeLists.txt', 'scripts/**', '.github/workflows/s390x-focal.yaml']
   pull_request:
     branches: [ main ]
     paths: ['srtcore/**', 'haicrypt/**', 'common/**', 'test/**', 'CMakeLists.txt', 'scripts/**', '.github/workflows/s390x-focal.yaml']
