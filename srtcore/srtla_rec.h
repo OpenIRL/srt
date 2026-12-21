@@ -153,7 +153,7 @@ private:
         int        ack_count;
         time_point ack_first_pending; // when the oldest unsent entry was queued
 
-        uint32_t connectionId;         // FNV-1a of addr+port
+        uint32_t connectionId;         // keyed hash of addr+port (see linkId)
 
         // Time-weighted exponential rate estimators (decayed at read time).
         double     recv_acc;           // all received wire bytes (data+retransmit+control)
@@ -285,12 +285,14 @@ private:
     // --- utilities ---
     static uint16_t peekType(const CPacket& pkt);
     static size_t   rebuildWire(const CPacket& pkt, uint8_t* out, size_t outcap);
-    static uint32_t fnv1a(const sockaddr_any& addr);
+    uint32_t        linkId(const sockaddr_any& addr) const;
+    static uint64_t siphash24(const uint8_t key[16], const uint8_t* in, size_t n);
     static bool     ctEqual(const uint8_t* a, const uint8_t* b, size_t n);
     static bool     fillRandom(uint8_t* out, size_t n);
     static bool     sameSource(const sockaddr_any& a, const sockaddr_any& b);
 
     CChannel*    m_pChannel;
+    uint8_t      m_IdKey[16]; // random per demux: connection ids cannot be computed from an address
     sync::Mutex  m_Lock;
 
     std::list<Group>                          m_Groups;

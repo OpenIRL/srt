@@ -1020,7 +1020,7 @@ SRT_API       int srt_connect_group(SRTSOCKET group, SRT_SOCKGROUPCONFIG name[],
 
 // Live per-link values, maintained as per-packet EWMAs and read fresh (like SRT's msRTT).
 typedef struct SRT_SRTLA_PEER_STATS_ {
-    uint32_t connectionId;      // Anonymous FNV-1a hash of IP:port
+    uint32_t connectionId;      // Anonymous keyed hash of IP:port, stable per listener
     uint32_t kbpsRecvRate;      // total receive rate, kbps (incl. retransmissions & control)
     uint32_t kbpsRecvUnique;    // first-seen (non-duplicate) receive rate, kbps
     int32_t  transitUs;         // smoothed relative one-way transit (consumer anchors RTT to msRTT)

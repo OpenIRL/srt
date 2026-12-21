@@ -61,8 +61,11 @@ inline void store_be32(uint8_t* p, uint32_t v)
 
 srt::SrtlaRec::SrtlaRec(CChannel* chan)
     : m_pChannel(chan)
+    , m_IdKey()
     , m_HaveTimers(false)
 {
+    if (!fillRandom(m_IdKey, sizeof m_IdKey))
+        LOGC(cnlog.Error, log << "SRTLA: no random source, link connection ids are not keyed");
 }
 
 srt::SrtlaRec::~SrtlaRec() {}
@@ -115,36 +118,82 @@ size_t srt::SrtlaRec::rebuildWire(const CPacket& pkt, uint8_t* out, size_t outca
     return total;
 }
 
-// FNV-1a 32-bit over the link's address bytes + port (network order as stored).
-// For IPv4 this hashes addr(4)+port(2);
-// IPv6 hashes the full address + port.
-uint32_t srt::SrtlaRec::fnv1a(const sockaddr_any& addr)
+// Connection id of a link: SipHash-2-4 of its address bytes and port (network order),
+// keyed with m_IdKey and truncated to 32 bits. The stats publish it; without the key an
+// address cannot be confirmed against it, and a known (address, id) pair does not reveal
+// the key. Stable for an address while this demux exists.
+uint32_t srt::SrtlaRec::linkId(const sockaddr_any& addr) const
 {
-    uint32_t hash = 0x811c9dc5u;
-    const uint8_t* bytes;
-    size_t         nbytes;
-    uint16_t       port_net;
-
+    uint8_t buf[18];
+    size_t  n = 0;
     if (addr.family() == AF_INET)
     {
-        bytes    = (const uint8_t*)&addr.sin.sin_addr;
-        nbytes   = 4;
-        port_net = addr.sin.sin_port;
+        memcpy(buf, &addr.sin.sin_addr, 4);
+        memcpy(buf + 4, &addr.sin.sin_port, 2);
+        n = 6;
     }
     else
     {
-        bytes    = (const uint8_t*)&addr.sin6.sin6_addr;
-        nbytes   = 16;
-        port_net = addr.sin6.sin6_port;
+        memcpy(buf, &addr.sin6.sin6_addr, 16);
+        memcpy(buf + 16, &addr.sin6.sin6_port, 2);
+        n = 18;
+    }
+    return uint32_t(siphash24(m_IdKey, buf, n));
+}
+
+namespace
+{
+inline uint64_t rotl64(uint64_t x, int b) { return (x << b) | (x >> (64 - b)); }
+
+inline uint64_t load64le(const uint8_t* p)
+{
+    uint64_t v = 0;
+    for (int i = 7; i >= 0; --i)
+        v = (v << 8) | p[i];
+    return v;
+}
+
+inline void sipround(uint64_t& v0, uint64_t& v1, uint64_t& v2, uint64_t& v3)
+{
+    v0 += v1; v1 = rotl64(v1, 13); v1 ^= v0; v0 = rotl64(v0, 32);
+    v2 += v3; v3 = rotl64(v3, 16); v3 ^= v2;
+    v0 += v3; v3 = rotl64(v3, 21); v3 ^= v0;
+    v2 += v1; v1 = rotl64(v1, 17); v1 ^= v2; v2 = rotl64(v2, 32);
+}
+} // namespace
+
+// SipHash-2-4 (Aumasson, Bernstein), reference algorithm.
+uint64_t srt::SrtlaRec::siphash24(const uint8_t key[16], const uint8_t* in, size_t n)
+{
+    const uint64_t k0 = load64le(key);
+    const uint64_t k1 = load64le(key + 8);
+    uint64_t v0 = k0 ^ 0x736f6d6570736575ULL;
+    uint64_t v1 = k1 ^ 0x646f72616e646f6dULL;
+    uint64_t v2 = k0 ^ 0x6c7967656e657261ULL;
+    uint64_t v3 = k1 ^ 0x7465646279746573ULL;
+
+    const size_t full = n - (n % 8);
+    for (size_t i = 0; i < full; i += 8)
+    {
+        const uint64_t m = load64le(in + i);
+        v3 ^= m;
+        sipround(v0, v1, v2, v3);
+        sipround(v0, v1, v2, v3);
+        v0 ^= m;
     }
 
-    for (size_t i = 0; i < nbytes; ++i)
-        hash = (hash ^ bytes[i]) * 0x01000193u;
+    uint64_t b = uint64_t(n) << 56;
+    for (size_t i = full; i < n; ++i)
+        b |= uint64_t(in[i]) << (8 * (i - full));
+    v3 ^= b;
+    sipround(v0, v1, v2, v3);
+    sipround(v0, v1, v2, v3);
+    v0 ^= b;
 
-    const uint8_t* pp = (const uint8_t*)&port_net;
-    hash = (hash ^ pp[0]) * 0x01000193u;
-    hash = (hash ^ pp[1]) * 0x01000193u;
-    return hash;
+    v2 ^= 0xff;
+    for (int i = 0; i < 4; ++i)
+        sipround(v0, v1, v2, v3);
+    return v0 ^ v1 ^ v2 ^ v3;
 }
 
 // Constant-time comparison of two group ids (no early-out) to avoid timing side
@@ -448,7 +497,7 @@ void srt::SrtlaRec::handleReg2(const sockaddr_any& src, const uint8_t* wire)
     l.last_rcvd     = now;
     l.established   = now;
     l.last_keepalive = now;
-    l.connectionId  = fnv1a(src);
+    l.connectionId  = linkId(src);
     g->last_addr     = src;
     g->has_last_addr = true;
 

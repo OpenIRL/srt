@@ -275,6 +275,48 @@ TEST_F(TestSrtla, SilentLinkIsRemoved)
     EXPECT_FALSE(link.awaitTaggedEcho());
 }
 
+// Unkeyed FNV-1a over IPv4 address and port, both in network order.
+uint32_t plainFnv1a(const sockaddr_in& a)
+{
+    uint8_t b[6];
+    memcpy(b, &a.sin_addr, 4);
+    memcpy(b + 4, &a.sin_port, 2);
+    uint32_t h = 0x811c9dc5u;
+    for (size_t i = 0; i < sizeof b; ++i)
+        h = (h ^ b[i]) * 0x01000193u;
+    return h;
+}
+
+// The published connection id must not be computable from the link address alone.
+TEST_F(TestSrtla, ConnectionIdIsKeyed)
+{
+    listen();
+
+    int port = 0;
+    {
+        Link link;
+        ASSERT_TRUE(link.registerLink());
+        port = link.localPort();
+    }
+    SRTSOCKET caller = srt_create_socket();
+    sockaddr_in local = loopback(port);
+    ASSERT_NE(srt_bind(caller, (sockaddr*)&local, sizeof local), SRT_ERROR);
+    sockaddr_in peer = loopback(PORT);
+    ASSERT_NE(srt_connect(caller, (sockaddr*)&peer, sizeof peer), SRT_ERROR);
+    SRTSOCKET accepted = srt_accept(m_listener, NULL, NULL);
+    ASSERT_NE(accepted, SRT_INVALID_SOCK);
+
+    SRT_SRTLA_STATS st;
+    memset(&st, 0, sizeof st);
+    ASSERT_NE(srt_srtla_stats(accepted, &st), SRT_ERROR);
+    ASSERT_EQ(st.valid, 1);
+    ASSERT_EQ(st.numPeers, 1);
+    EXPECT_NE(st.peers[0].connectionId, plainFnv1a(local));
+
+    srt_close(caller);
+    srt_close(accepted);
+}
+
 // A link registered in another group must not reach this group's connection.
 TEST_F(TestSrtla, OtherGroupCannotReachConnection)
 {
