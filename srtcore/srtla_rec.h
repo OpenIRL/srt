@@ -64,6 +64,7 @@ public:
     static const int64_t  ACK_FLUSH_US         = 10000; // partial-batch flush age
     static const size_t   MAX_CONNS_PER_GROUP  = 16; // == SRT_SRTLA_MAX_PEERS
     static const size_t   MAX_GROUPS           = 200;
+    static const size_t   MAX_UNBOUND_PER_SRC  = 4;   // groups without a connection per source (IPv4 address, IPv6 /64)
 
     static const size_t   NAK_FANOUT           = 2;       // links a loss report is duplicated over
     static const int64_t  LINK_FRESH_US        = 1000000; // age up to which a transit measurement counts
@@ -73,6 +74,8 @@ public:
     static const int64_t  CLEANUP_PERIOD_MS    = 3000;  // link/group cleanup pass
     static const int64_t  LINK_IDLE_MS         = 4000;  // silence after which returning traffic starts recovery
     static const int64_t  LINK_TIMEOUT_MS      = 10000; // silence after which a link is removed
+    static const int64_t  UNBOUND_TIMEOUT_MS   = 30000; // time without a connection after which a group is removed
+    static const int64_t  FULL_LOG_PERIOD_MS   = 10000; // at most one "group table full" warning per period
     static const int64_t  RECOVERY_MS          = 5000;  // recovery length
     static const int64_t  KEEPALIVE_PERIOD_MS  = 1000;  // keepalive cadence during recovery
     static const int32_t  SN_WINDOW_SIZE       = 65536; // retransmission-tracking bitmap
@@ -189,6 +192,8 @@ private:
         SRTSOCKET       socket_id; // bound CUDT socket id, or SRT_INVALID_SOCK
         bool            bound;
         time_point      created_at;
+        time_point      unbound_since; // creation, or when its connection went away
+        sockaddr_any    creator;       // source of the REG1 that created the group
         sockaddr_any    last_addr;   // most recently active link (reverse path, REG1 idempotency)
         bool            has_last_addr;
         bool            data_seen;
@@ -283,6 +288,7 @@ private:
     static uint32_t fnv1a(const sockaddr_any& addr);
     static bool     ctEqual(const uint8_t* a, const uint8_t* b, size_t n);
     static bool     fillRandom(uint8_t* out, size_t n);
+    static bool     sameSource(const sockaddr_any& a, const sockaddr_any& b);
 
     CChannel*    m_pChannel;
     sync::Mutex  m_Lock;
@@ -292,6 +298,7 @@ private:
     std::map<sockaddr_any, Group*, AddrLess>  m_EgressMap; // CUDT peer addr → group (bind lifetime)
 
     time_point m_LastCleanup;
+    time_point m_LastFullLog;
     time_point m_LastLinkPass;
     bool       m_HaveTimers;
 

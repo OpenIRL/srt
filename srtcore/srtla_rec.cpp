@@ -187,6 +187,20 @@ bool srt::SrtlaRec::fillRandom(uint8_t* out, size_t n)
 #endif
 }
 
+// Two addresses count as one source when they share the IPv4 address, or the /64 prefix
+// of a native IPv6 address (one subscriber usually holds a whole /64).
+bool srt::SrtlaRec::sameSource(const sockaddr_any& a, const sockaddr_any& b)
+{
+    if (a.family() != b.family())
+        return false;
+    if (a.family() == AF_INET)
+        return a.sin.sin_addr.s_addr == b.sin.sin_addr.s_addr;
+    if (a.family() != AF_INET6)
+        return false;
+    const bool mapped = IN6_IS_ADDR_V4MAPPED(&a.sin6.sin6_addr) || IN6_IS_ADDR_V4MAPPED(&b.sin6.sin6_addr);
+    return memcmp(&a.sin6.sin6_addr, &b.sin6.sin6_addr, mapped ? 16 : 8) == 0;
+}
+
 // --------------------------------------------------------------------------
 // Lookups
 // --------------------------------------------------------------------------
@@ -320,7 +334,29 @@ void srt::SrtlaRec::handleReg1(const sockaddr_any& src, const uint8_t* wire)
         return;
     }
 
-    // Rule 2: table full — try to evict the oldest ghost group.
+    // Rule 2: a source keeps at most MAX_UNBOUND_PER_SRC groups that carry no connection;
+    // a further REG1 replaces its own oldest one. Registering groups that never connect
+    // therefore cannot fill the table from a single address.
+    {
+        std::list<Group>::iterator oldest = m_Groups.end();
+        size_t                     count  = 0;
+        for (std::list<Group>::iterator g = m_Groups.begin(); g != m_Groups.end(); ++g)
+        {
+            if (g->bound || !sameSource(g->creator, src))
+                continue;
+            ++count;
+            if (oldest == m_Groups.end() || g->created_at < oldest->created_at)
+                oldest = g;
+        }
+        if (count >= MAX_UNBOUND_PER_SRC)
+        {
+            HLOGC(cnlog.Debug, log << "SRTLA REG1 from " << src.str() << ": " << count
+                                   << " groups without a connection from this source, replacing the oldest");
+            removeGroup(oldest);
+        }
+    }
+
+    // Rule 3: table full — try to evict the oldest ghost group.
     if (m_Groups.size() >= MAX_GROUPS)
     {
         std::list<Group>::iterator victim = m_Groups.end();
@@ -334,14 +370,20 @@ void srt::SrtlaRec::handleReg1(const sockaddr_any& src, const uint8_t* wire)
         }
         if (victim == m_Groups.end())
         {
-            HLOGC(cnlog.Debug, log << "SRTLA REG1: group table full, no ghost to evict -> REG_ERR");
+            const time_point now = steady_clock::now();
+            if (is_zero(m_LastFullLog) || count_milliseconds(now - m_LastFullLog) >= FULL_LOG_PERIOD_MS)
+            {
+                m_LastFullLog = now;
+                LOGC(cnlog.Warn, log << "SRTLA: group table full (" << m_Groups.size()
+                                     << " groups), refusing new registrations");
+            }
             sendShort(src, T_REG_ERR);
             return;
         }
         removeGroup(victim);
     }
 
-    // Rule 3-5: create the group, mint the server half, reply REG2.
+    // Rule 4-6: create the group, mint the server half, reply REG2.
     uint8_t server_half[SRTLA_ID_HALF];
     if (!fillRandom(server_half, SRTLA_ID_HALF))
     {
@@ -354,6 +396,8 @@ void srt::SrtlaRec::handleReg1(const sockaddr_any& src, const uint8_t* wire)
     memcpy(g.id, wire + 2, SRTLA_ID_HALF);                         // client half [0..127]
     memcpy(g.id + SRTLA_ID_HALF, server_half, SRTLA_ID_HALF);      // server half [128..255]
     g.created_at    = steady_clock::now();
+    g.unbound_since = g.created_at;
+    g.creator       = src;
     g.last_addr     = src;
     g.has_last_addr = true;
 
@@ -738,8 +782,9 @@ void srt::SrtlaRec::unbindSocket(SRTSOCKET socket_id)
         if (g->bound && g->socket_id == socket_id)
         {
             HLOGC(cnlog.Debug, log << "SRTLA unbindSocket: @" << socket_id << " gone, group released");
-            g->bound     = false;
-            g->socket_id = SRT_INVALID_SOCK;
+            g->bound         = false;
+            g->socket_id     = SRT_INVALID_SOCK;
+            g->unbound_since = steady_clock::now();
         }
     }
 }
@@ -850,9 +895,13 @@ void srt::SrtlaRec::doCleanup(const time_point& now)
         // to a live connection stays: when every link drops at once (all modems out for a few
         // seconds) the sender re-registers with REG2 and the same group id, and must find the
         // group again rather than get REG_NGP while its SRT connection is still up.
-        if (g->links.empty() && !g->bound && count_milliseconds(now - g->created_at) > 4000)
+        // A group without a connection is also removed after UNBOUND_TIMEOUT_MS, even while
+        // its links stay alive: otherwise keepalives alone would hold its slot for good.
+        const bool empty_expired   = g->links.empty() && !g->bound && count_milliseconds(now - g->created_at) > 4000;
+        const bool unbound_expired = !g->bound && count_milliseconds(now - g->unbound_since) > UNBOUND_TIMEOUT_MS;
+        if (empty_expired || unbound_expired)
         {
-            HLOGC(cnlog.Debug, log << "SRTLA group timeout (empty)");
+            HLOGC(cnlog.Debug, log << "SRTLA group timeout (" << (empty_expired ? "empty" : "no connection") << ")");
             std::list<Group>::iterator dead = g++;
             removeGroup(dead);
         }

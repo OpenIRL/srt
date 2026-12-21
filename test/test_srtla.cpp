@@ -207,6 +207,45 @@ TEST_F(TestSrtla, ShortKeepaliveIsAnswered)
     }
 }
 
+// One source keeps at most four groups without a connection; a fifth REG1 replaces the oldest.
+TEST_F(TestSrtla, SourceCapReplacesOldestUnboundGroup)
+{
+    listen();
+
+    Link links[5];
+    for (int i = 0; i < 5; ++i)
+        ASSERT_TRUE(links[i].registerLink()) << "link " << i;
+
+    links[0].drain();
+    links[0].sendTaggedKeepalive();
+    EXPECT_FALSE(links[0].awaitTaggedEcho()) << "oldest group kept";
+    for (int i = 1; i < 5; ++i)
+    {
+        links[i].drain();
+        links[i].sendTaggedKeepalive();
+        EXPECT_TRUE(links[i].awaitTaggedEcho()) << "link " << i;
+    }
+}
+
+// Keepalives alone do not hold a group that never carries a connection.
+TEST_F(TestSrtla, UnboundGroupTimesOut)
+{
+    listen();
+    Link link;
+    ASSERT_TRUE(link.registerLink());
+
+    // 30 s without a connection plus one 3 s cleanup period; the link itself stays alive.
+    for (int i = 0; i < 17; ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::seconds(2));
+        uint8_t ka[2] = {0x90, 0x00};
+        link.send(ka, sizeof ka);
+    }
+    link.drain();
+    link.sendTaggedKeepalive();
+    EXPECT_FALSE(link.awaitTaggedEcho());
+}
+
 // A link silent for longer than 4 s stays registered until 10 s; traffic returning in
 // between starts recovery, during which the receiver sends a keepalive every second.
 TEST_F(TestSrtla, IdleLinkRecovers)
