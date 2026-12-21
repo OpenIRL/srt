@@ -139,13 +139,31 @@ public:
         uint8_t in[1500];
         if (await(0x9201, in, sizeof in) != int(REG_LEN))
             return false;
+        memcpy(m_reg2, in, REG_LEN);
         send(in, REG_LEN);
         return await(0x9202, in, sizeof in) >= 2;
+    }
+
+    // REG2 with the full id of the group @a other registered; the reply type, or 0.
+    uint16_t joinGroupOf(const Link& other)
+    {
+        send(other.m_reg2, REG_LEN);
+        uint8_t in[1500];
+        for (int i = 0; i < 32; ++i)
+        {
+            const ssize_t n = recv(m_fd, in, sizeof in, 0);
+            if (n < 0)
+                return 0;
+            if (n >= 2 && (wireType(in) == 0x9202 || wireType(in) == 0x9211 || wireType(in) == 0x9210))
+                return wireType(in);
+        }
+        return 0;
     }
 
 private:
     int         m_fd;
     sockaddr_in m_peer;
+    uint8_t     m_reg2[REG_LEN];
 };
 
 class TestSrtla : public srt::Test
@@ -255,6 +273,33 @@ TEST_F(TestSrtla, OtherGroupCannotReachConnection)
     EXPECT_EQ(after.pktRecvTotal, before.pktRecvTotal);
     srt_close(caller);
     srt_close(accepted);
+}
+
+// A handshake rejected after the listen callback must not leave the group bound to the
+// rejected socket: once its links are gone the group is released like any other.
+TEST_F(TestSrtla, RejectedHandshakeReleasesGroup)
+{
+    listen();
+
+    Link link;
+    ASSERT_TRUE(link.registerLink());
+    const int port = link.localPort();
+    link.closeFd();
+
+    // A live listener rejects a caller asking for the file congestion controller.
+    SRTSOCKET caller = srt_create_socket();
+    ASSERT_NE(caller, SRT_INVALID_SOCK);
+    ASSERT_NE(srt_setsockflag(caller, SRTO_CONGESTION, "file", 4), SRT_ERROR);
+    sockaddr_in local = loopback(port);
+    ASSERT_NE(srt_bind(caller, (sockaddr*)&local, sizeof local), SRT_ERROR);
+    sockaddr_in peer = loopback(PORT);
+    EXPECT_EQ(srt_connect(caller, (sockaddr*)&peer, sizeof peer), SRT_ERROR);
+    srt_close(caller);
+
+    // Link timeout (10 s) plus one cleanup period (3 s).
+    std::this_thread::sleep_for(std::chrono::milliseconds(14500));
+    Link probe;
+    EXPECT_EQ(probe.joinGroupOf(link), 0x9211) << "group still registered";
 }
 
 #ifdef SRT_ENABLE_ENCRYPTION

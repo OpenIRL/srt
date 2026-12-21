@@ -999,6 +999,15 @@ ERR_ROLLBACK:
         return -1;
     }
 
+    // SRTLA binding moment: the connection is accepted, so associate it with the group
+    // whose registered link is @a peer. Every link of the group routes here from now on
+    // and the reverse path (ACK/NAK fan-out) finds the group. Binding any earlier would
+    // leave a rejected handshake's group bound to a socket that no longer exists, where
+    // neither the cleanup nor the REG1 eviction would ever release it. The handshake
+    // response is sent by the caller after this returns.
+    if (ns->core().m_pRcvQueue && ns->core().m_pRcvQueue->m_pSrtlaRec)
+        ns->core().m_pRcvQueue->m_pSrtlaRec->bindGroup(peer, &ns->core());
+
     return 1;
 }
 

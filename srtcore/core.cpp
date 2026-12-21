@@ -6147,13 +6147,9 @@ void srt::CUDT::acceptAndRespond(const sockaddr_any& agent, const sockaddr_any& 
 
     m_PeerAddr = peer;
 
-    // SRTLA binding moment: if this connection was accepted on an SRTLA demux
-    // listener, associate the new CUDT with the group whose registered link is
-    // @a peer, so that every link of the group routes here and the reverse path
-    // (ACK/NAK fan-out) can find the group. m_config.bSRTLA is already inherited
-    // from the listener, so the multipath tuning and peer-check relaxation are on.
-    if (m_pRcvQueue && m_pRcvQueue->m_pSrtlaRec)
-        m_pRcvQueue->m_pSrtlaRec->bindGroup(peer, this);
+    // SRTLA: the group of the link @a peer is bound to this connection only once the
+    // connection has been accepted, in CUDTUnited::newConnection(). A handshake rejected
+    // from here on must not leave the group bound to a socket that never existed.
 
     // This should extract the HSREQ and KMREQ portion in the handshake packet.
     // This could still be a HSv4 packet and contain no such parts, which will leave
