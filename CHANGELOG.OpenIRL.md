@@ -8,6 +8,26 @@ Versions are named `v<upstream version>+openirl.<N>`.
 
 ## [Unreleased]
 
+### Security
+
+- SRTLA: a group is bound to its connection only once the connection is accepted. Before, a
+  handshake rejected after the listen callback left its group bound to a socket that never
+  existed, and the group kept its slot until restart; 200 such attempts made every new sender get
+  `REG_ERR`.
+- SRTLA: a group that carries no connection for 30 s is removed even while its links send
+  keepalives, and one source (IPv4 address, IPv6 /64) keeps at most four such groups. Before,
+  keepalives alone could hold all 200 group slots. A full group table is logged as a warning.
+- SRTLA: the published link `connectionId` is a keyed hash (SipHash-2-4, key drawn per listener).
+  Before, it was an unkeyed FNV-1a hash of address and port, so a guessed sender address could be
+  confirmed against it.
+- SRTLA: `SRTO_SRTLA` can be set only before `srt_bind()`, as documented, and the peer address
+  check is relaxed only on a listener that has the SRTLA demux.
+
+### Fixed
+
+- SRTLA: the sequence window is cleared by range. A sender jumping its sequence numbers cost the
+  shared receive worker up to 65,535 steps per packet.
+
 ### Changed
 
 - `LICENSING.md` names the copyright holder of the SRTLA receiver and its license for OpenIRL Relay.
