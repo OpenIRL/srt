@@ -488,8 +488,12 @@ bool srt::SrtlaRec::trackSn(Group& g, int32_t sn)
         }
         else
         {
-            for (int32_t k = 1; k <= diff; ++k)
-                win[(g.sn_max + k) & SN_WINDOW_MASK] = false;
+            // Clear the vacated slots sn_max+1 .. sn_max+diff as at most two ranges; a
+            // per-slot loop costs up to 65,535 steps per packet under m_Lock.
+            const int32_t start = (g.sn_max + 1) & SN_WINDOW_MASK;
+            const int32_t head  = std::min(diff, SN_WINDOW_SIZE - start);
+            std::fill(win.begin() + start, win.begin() + (start + head), false);
+            std::fill(win.begin(), win.begin() + (diff - head), false);
         }
         g.sn_max                 = sn;
         win[sn & SN_WINDOW_MASK] = true;
