@@ -213,7 +213,7 @@ struct SrtOptionAction
         flags[SRTO_CRYPTOMODE]         = SRTO_R_PRE;
 #endif
 
-        flags[SRTO_SRTLA]              = SRTO_R_PRE;
+        flags[SRTO_SRTLA]              = SRTO_R_PREBIND; // the demux is created with the multiplexer at bind
 
         // For "private" options (not derived from the listener
         // socket by an accepted socket) provide below private_default

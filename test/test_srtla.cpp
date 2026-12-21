@@ -191,6 +191,18 @@ protected:
 
 } // namespace
 
+// The demux is created with the multiplexer at bind: the option cannot be set later.
+TEST_F(TestSrtla, OptionRejectedAfterBind)
+{
+    SRTSOCKET s = srt_create_socket();
+    ASSERT_NE(s, SRT_INVALID_SOCK);
+    sockaddr_in a = loopback(PORT + 1);
+    ASSERT_NE(srt_bind(s, (sockaddr*)&a, sizeof a), SRT_ERROR);
+    const int yes = 1;
+    EXPECT_EQ(srt_setsockflag(s, SRTO_SRTLA, &yes, sizeof yes), SRT_ERROR);
+    srt_close(s);
+}
+
 TEST_F(TestSrtla, ShortKeepaliveIsAnswered)
 {
     listen();

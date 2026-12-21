@@ -1532,8 +1532,9 @@ srt::EConnectStatus srt::CRcvQueue::worker_ProcessAddressedPacket(int32_t id, CU
     // addressed to an associated socket.
     // SRTLA relaxation: a bonded connection legitimately receives packets from any of
     // its registered links, not just m_PeerAddr. The demux already validated link
-    // membership on ingress, so skip the single-peer equality check for SRTLA CUDTs.
-    if (addr != u->m_PeerAddr && !u->m_config.bSRTLA)
+    // membership on ingress, so skip the single-peer equality check for SRTLA CUDTs,
+    // and only where this queue has a demux that did that validation.
+    if (addr != u->m_PeerAddr && !(u->m_config.bSRTLA && m_pSrtlaRec))
     {
         HLOGC(cnlog.Debug,
               log << CONID() << "Packet for SID=" << id << " asoc with " << u->m_PeerAddr.str() << " received from "
